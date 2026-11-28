@@ -1,0 +1,36 @@
+﻿Nombre,Rareza,Dieta,Salud,Ataque,Dormir,Madera,Piedra,Piel,Metal,Polímero,Baya,Carne,Huevo,Habilidad
+Dodo,0,0,2,1,10,,,,,,,,1,Produce 2 [Carne] al retirarse al [Cementerio].
+Ovis,0,0,3,1,15,,,1,,,,,, Produce 2 [Piel] y 2 [Carne] al retirarse al [Cementerio].
+Dilophosaurus,0,1,2,2,15,,,,,,,1,,
+Pachycephalosaurus,0,0,2,3,20,,1,,,,,,,Produce 1 [Metal] cada dos turnos.
+Parasaurolophus,0,0,3,2,15,,,,,,1,,,
+Phiomia,0,0,3,1,20,,,,,,,3,, Al comienzo del turno se retira al [Cementerio].
+Triceratops,0,0,3,2,20,1,,,,,,,,
+Moschops,1,2,1,1,30,1,,,,,1,1,,
+Ichthyornis,1,1,2,2,25,,,,,,,,,Produce 1 [Carne] al golpear a un enemigo.
+Utahraptor,0,1,2,3,20,,,,,,,,,Produce 2 [Carne] al derrotar a un enemigo.
+Troodon,1,1,1,3,15,,,,,,,,,Permite mandar a un aliado al [Cementerio] por turno.
+Ankylosaurus,2,0,3,4,45,,,,1,,,,,
+Lystrosaurus,2,0,2,2,35,,,,,,,,,Aumenta +1 en [Zona de Producción] cada tres turnos. (No acumulable)
+Carnotaurus,1,1,3,3,40,,,1,,,,2,,
+Doedicurus,2,0,5,2,45,,2,,,,,,,Evita ser enviado al [Cementerio] una vez.
+Kairuku,1,1,2,2,30,,,,,,,,,Evita el [Aturdimiento] en el [Campo de Batalla] una vez. Produce 1 [Polímero] al retirarse al [Cementerio].
+Castoroides,1,0,2,3,40,2,,,,,,,,
+Baryonyx,2,1,3,3,50,,,,,,,,,"Tira una moneda al atacar, si sale cara el objetivo no puede atacar durante su siguiente turno."
+Achatina,2,0,4,1,30,,,,,1,,,,Evita ser enviado al [Cementerio] una vez.
+Dimorphodon,1,1,1,3,35,,,,,,,,,"Permite atacar a cualquier criatura del enemigo, tras atacar es enviado al [Cementerio]."
+Pegomastax,2,0,2,2,30,,,,,,,,,"Al atacar, permite robar 1 unidad de cualquier recurso del enemigo."
+Microraptor,2,1,2,2,35,,,,,,,,,"Si el objetivo atacado es de menor rareza, evita que ataque durante su siguiente turno."
+Hyaenodon,2,1,3,2,50,,,,,,,1,,Aumenta +2 [Salud] al derrotar a un enemigo. Aumenta +1 [Ataque] por cada [Hyaenodon] en [Campo de Batalla].
+Sabertooth,2,1,2,4,40,,,,,,,,,
+Oviraptor,2,3,4,1,35,,,,,,,,1,Aumenta +1 en producción de [Huevo] para otras especies.
+Daeodon,3,1,5,2,85,,,,,,,,,"Al comenzar turno y estar en [Campo de Batalla], aumenta +2 [Salud] a los aliados dentro de [Campo de Batalla], consume 2 [Carne] por cada aliadoo afectado."
+Mesopithecus,3,0,3,1,45,,,,,,1,,,Antes de atacar consume 1 [Huevo] para aumentar +4 [Daño] durante ese turno.
+Hesperornis,3,1,3,2,50,,,,,,,,,Produce 3 [Polímero] al retirarse al [Cementerio].
+Allosaurus,3,1,4,4,65,,,,,,,3,,Produce 4 [Piel] al derrotar a un enemigo.
+Mammoth,3,0,5,4,75,3,1,,,,2,,,Reduce -2 [Ataque] a los ataques dirigidos hacia aliados mientras se encuentre en [Campo de Batalla].
+Woolly Rhino,3,0,4,5,75,1,3,,,,2,,,Aumenta +2 [Ataque] por cada turno que pase en [Campo de Batalla].
+Kentrosaurus,3,0,6,2,75,,1,,2,,1,,,Regresa 2 [Daño] a sus agresores.
+Tyrannosaurus Rex,4,1,5,6,100,,,2,,,,4,,
+Spinosaurus,4,1,5,6,100,,,2,,,,4,,
+Yutyrannus,4,1,5,4,120,,,4,,,,2,,Aumenta +3 [Ataque] a los aliados mientras se encuentre en [Campo de Batalla].
