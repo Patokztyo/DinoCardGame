@@ -1,18 +1,21 @@
 ﻿Nombre,Madera,Piedra,Piel,Metal,Polimero,Baya,Carne,Huevo,Tipo,Cantidad,Durabilidad,Utilidad
 Pico de Piedra,1,1,,,,,,,0,,3,Produce 1 [Piedra] cada turno.
 Hacha de Piedra,1,1,,,,,,,0,,3,Produce 1 [Madera] cada turno.
+Hoz de Piedra,1,1,,,,1,,,0,,3,Produce 1 [Baya] cada turno.
+Caña de Pescar,1,1,,,,,1,,0,,3,Produce 1 [Carne] cada turno.
 Garrote,1,,,,,,,,1,,5,Induce 5 [Inconsciencia].
-Lanza de Madera,2,1,,,,,,,0,,3,Produce 1 [Carne] cada turno.
-Caña de Pescar,2,,2,,,,1,,0,,6,Produce 1 [Pescado] cada turno.
+Lanza de Madera,2,1,,,,,,,0,,3,Inflige 3 [Daño] al agresor del jugador.
 Arco,1,,1,,,,,,1,,10,Induce 10 [Inconsciencia] al usar [Flecha Tranquilizante].
 Flecha Tranquilizante,1,1,,,,1,1,,2,3,,
-Pico de Metal,1,,1,1,,,,,0,,8,Produce 3 [Piedra] cada dos turnos. Produce 1 [Metal] cada turno.
-Hacha de Metal,1,,1,1,,,,,0,,8,Produce 3 [Madera] cada dos turnos.
-Lanza de Metal,2,,1,1,,,,,0,,8,Produce 3 [Carne] cada dos turnos.
+Pico de Metal,1,,1,2,,,,,0,,8,Produce 2 [Piedra] y 1 [Metal] cada turno.
+Hacha de Metal,1,,1,2,,,,,0,,8,Produce 2 [Madera] y 1 [Piel] cada turno.
+Hoz de Metal,1,,1,2,,1,,,0,,8,Produce 2 [Bayas] y 1 [Polímero] cada turno.
+Red de Caza,1,,1,2,,,1,,0,,8,Produce 2 [Carne] y 1 [Huevo] cada turno.
+Lanza de Metal,2,,1,3,,,,,0,,8,Inflige 5 [Daño] al agresor del jugador.
 Ballesta,2,,2,2,,,,,1,,10,Induce 15 [Inconsciencia] al usar [Flecha Tranquilizante].
-Medicamento,,,,,,2,2,,3,,,Aumenta +2 [Salud] a una criatura.
-Pastel Vegetal,,,,,,4,,2,3,,,Aumenta +5 [Salud] a un [Herbívoro].
-Pastel de Carne,,,,,,,4,2,3,,,Aumenta +5 [Salud] a un [Carnívoro].
+Medicamento,,,,,,3,3,,3,,,Aumenta +2 [Salud] a una criatura.
+Pastel Vegetal,,,,,,4,,2,3,,,Aumenta +4 [Salud] a un [Herbívoro].
+Pastel de Carne,,,,,,,4,2,3,,,Aumenta +4 [Salud] a un [Carnívoro].
 Rifle Largo,3,,3,4,,,,,1,,10,Induce 20 [Inconsciencia] al usar [Dardo Tranquilizante].
 Dardo Tranquilizante,,,,1,,2,2,,2,2,,
 Picana Eléctrica,,,,6,2,,,,1,,2,Induce 50 [Inconsciencia].
