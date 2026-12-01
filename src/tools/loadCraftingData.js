@@ -26,7 +26,7 @@ export async function loadCraftingData() {
         Piedra: "stone",
         Piel: "hide",
         Metal: "metal",
-        Polimero: "polymer",
+        Polímero: "polymer",
         Baya: "berry",
         Carne: "meat",
         Huevo: "egg"

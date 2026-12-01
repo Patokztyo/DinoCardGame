@@ -74,7 +74,7 @@ export class GameScene extends Phaser.Scene {
                 // Cuando termine la carga de imágenes, dibujar la carta de prueba.
                 this.load.once("complete", () => {
                     const sampleCreature = this.creatures.find(
-                        creature => creature.name === "Moschops"
+                        creature => creature.name === "Kairuku"
                     );
 
                     if (sampleCreature) {
@@ -149,7 +149,7 @@ export class GameScene extends Phaser.Scene {
             x, y - 135,
             creature.name,
             {
-                fontSize: "24px",
+                fontSize: "22px",
                 color: "#ffffff",
                 fontStyle: "bold",
                 align: "center",
@@ -809,62 +809,313 @@ export class GameScene extends Phaser.Scene {
             this.deckPopup.destroy();
         }
 
-        const popup = this.add.container(800, 450);
+        const popup = this.add.container(0, 0);
         this.deckPopup = popup;
 
+        // Fondo de la ventana.
         const background = this.add.rectangle(
-            0, 0,
-            600, 700,
+            800, 450,
+            1600, 900,
             0x171923,
             0.98
         ).setStrokeStyle(2, 0x78839c);
 
         popup.add(background);
 
+        // Área visible donde aparecerán las cartas.
+        const viewX = 50;
+        const viewY = 90;
+        const viewWidth = 1500;
+        const viewHeight = 720;
+
+        // Contenedor que moveremos al desplazar el mazo.
+        const cardsContainer = this.add.container(0, 0);
+        popup.add(cardsContainer);
+
+        // Crear las cartas en una cuadrícula de 6 columnas.
+        const columns = 6;
+        const cardWidth = 215;
+        const cardHeight = 300;
+        const horizontalGap = 20;
+        const verticalGap = 15;
+
+        const totalGridWidth =
+            columns * cardWidth + (columns - 1) * horizontalGap;
+
+        const startX = (1600 - totalGridWidth) / 2 + cardWidth / 2;
+        const startY = viewY + cardHeight / 2;
+
+        // Agrupar las cartas repetidas por nombre.
+        const groupedDeck = new Map();
+
+        player.deck.forEach(creature => {
+            if (groupedDeck.has(creature.name)) {
+                groupedDeck.get(creature.name).count++;
+            } else {
+                groupedDeck.set(creature.name, {
+                    creature: creature,
+                    count: 1
+                });
+            }
+        });
+
+        // Obtener una lista de cartas únicas.
+        const uniqueCards = Array.from(groupedDeck.values());
+
+        // Orden seleccionado por defecto.
+        let sortMode = "Rareza";
+
+        // Ordenar las cartas según la opción seleccionada.
+        const getSortedCards = () => {
+            const sortedCards = [...uniqueCards];
+
+            switch (sortMode) {
+                case "Rareza":
+                    sortedCards.sort((a, b) =>
+                        b.creature.rarity - a.creature.rarity ||
+                        a.creature.name.localeCompare(b.creature.name, "es")
+                    );
+                    break;
+
+                case "Alfabéticamente":
+                    sortedCards.sort((a, b) =>
+                        a.creature.name.localeCompare(b.creature.name, "es")
+                    );
+                    break;
+
+                case "Cantidad":
+                    sortedCards.sort((a, b) =>
+                        b.count - a.count ||
+                        a.creature.name.localeCompare(b.creature.name, "es")
+                    );
+                    break;
+            }
+
+            return sortedCards;
+        };
+
+        // Dibujar las cartas según el orden seleccionado.
+        const renderCards = () => {
+            // Eliminar las cartas anteriores.
+            cardsContainer.removeAll(true);
+
+            const sortedCards = getSortedCards();
+
+            sortedCards.forEach((entry, index) => {
+                const creature = entry.creature;
+                const count = entry.count;
+
+                const column = index % columns;
+                const row = Math.floor(index / columns);
+
+                const x = startX + column * (cardWidth + horizontalGap);
+                const y = startY + row * (cardHeight + verticalGap);
+
+                const card = this.drawCreatureCard(creature, x, y);
+
+                // Mostrar el multiplicador si hay cartas repetidas.
+                if (count > 1) {
+                    const multiplierBackground = this.add.rectangle(
+                        x + 84,
+                        y + 136,
+                        48,
+                        28,
+                        0x171923
+                    ).setStrokeStyle(1, 0xffffff);
+
+                    const multiplierText = this.add.text(
+                        x + 84,
+                        y + 136,
+                        `x${count}`,
+                        {
+                            fontSize: "16px",
+                            color: "#ffffff",
+                            fontStyle: "bold",
+                            align: "center"
+                        }
+                    ).setOrigin(0.5);
+
+                    card.add([multiplierBackground, multiplierText]);
+                }
+
+                cardsContainer.add(card);
+            });
+        };
+
+        // Dibujar las cartas inicialmente.
+        renderCards();
+
+        // Máscara: solo se ve lo que queda dentro del área de la ventana.
+        const maskShape = this.make.graphics();
+        maskShape.fillStyle(0xffffff);
+        maskShape.fillRect(viewX, viewY, viewWidth, viewHeight);
+
+        const mask = maskShape.createGeometryMask();
+        cardsContainer.setMask(mask);
+
+        // Calcular cuánto contenido hay y cuánto se puede desplazar.
+        const rows = Math.ceil(player.deck.length / columns);
+        const contentHeight =
+            rows * cardHeight + (rows - 1) * verticalGap;
+
+        const maxScroll = Math.max(0, contentHeight - viewHeight);
+        let scrollY = 0;
+
+        // Capturar la rueda del mouse sobre el área de cartas.
+        const scrollArea = this.add.rectangle(
+            viewX + viewWidth / 2,
+            viewY + viewHeight / 2,
+            viewWidth,
+            viewHeight,
+            0xffffff,
+            0
+        ).setInteractive();
+
+        popup.add(scrollArea);
+
+        // Fondo del encabezado, por encima de las cartas.
+        const titleBackground = this.add.rectangle(
+            800, 45,
+            650, 50,
+            0x171923
+        );
+
+        popup.add(titleBackground);
+
+        // Encabezado, por encima de su fondo.
         const title = this.add.text(
-            0, -315,
+            800, 45,
             `${playerName} — MAZO (${player.deck.length} cartas)`,
             {
                 fontSize: "22px",
                 color: "#ffffff",
-                fontStyle: "bold"
+                fontStyle: "bold",
+                align: "center"
             }
         ).setOrigin(0.5);
 
         popup.add(title);
 
-        // Mostrar los nombres de las cartas en dos columnas.
-        player.deck.forEach((creature, index) => {
-            const column = index % 2;
-            const row = Math.floor(index / 2);
+        // Botón para abrir las opciones de ordenamiento.
+        const sortButtonBackground = this.add.rectangle(
+            1180, 45,
+            46, 46,
+            0x252a38
+        ).setStrokeStyle(1, 0x78839c)
+        .setInteractive({ useHandCursor: true });
 
-            const x = column === 0 ? -260 : 20;
-            const y = -270 + row * 28;
+        const sortButtonText = this.add.text(
+            1180, 45,
+            "☰",
+            {
+                fontSize: "25px",
+                color: "#ffffff",
+                fontStyle: "bold"
+            }
+        ).setOrigin(0.5);
 
-            const cardText = this.add.text(
-                x, y,
-                `${index + 1}. ${creature.name}`,
-                {
-                    fontSize: "14px",
-                    color: "#cbd5e1",
-                    wordWrap: { width: 260 }
-                }
-            );
+        popup.add(sortButtonBackground);
+        popup.add(sortButtonText);
 
-            popup.add(cardText);
+        // Menú desplegable de ordenamiento.
+        let sortMenu = null;
+
+        sortButtonBackground.on("pointerdown", () => {
+
+            // Si el menú ya está abierto, cerrarlo.
+            if (sortMenu) {
+                sortMenu.destroy();
+                sortMenu = null;
+                return;
+            }
+
+            sortMenu = this.add.container(0, 0);
+            popup.add(sortMenu);
+
+            // Fondo del menú.
+            const menuBackground = this.add.rectangle(
+                1180, 135,
+                190, 160,
+                0x171923
+            ).setStrokeStyle(1, 0x78839c);
+
+            sortMenu.add(menuBackground);
+
+            // Opciones disponibles.
+            const sortOptions = [
+                "Rareza",
+                "Alfabéticamente",
+                "Cantidad"
+            ];
+
+            sortOptions.forEach((option, index) => {
+                const optionY = 87 + index * 48;
+
+                const optionBackground = this.add.rectangle(
+                    1180, optionY,
+                    178, 42,
+                    sortMode === option ? 0x343b4c : 0x252a38
+                ).setInteractive({ useHandCursor: true });
+
+                const optionText = this.add.text(
+                    1180, optionY,
+                    option,
+                    {
+                        fontSize: "15px",
+                        color: "#ffffff",
+                        fontStyle: sortMode === option ? "bold" : "normal"
+                    }
+                ).setOrigin(0.5);
+
+                sortMenu.add(optionBackground);
+                sortMenu.add(optionText);
+
+                optionBackground.on("pointerdown", () => {
+                    // Cambiar el orden seleccionado.
+                    sortMode = option;
+
+                    // Cerrar el menú.
+                    sortMenu.destroy();
+                    sortMenu = null;
+
+                    // Volver a dibujar las cartas.
+                    renderCards();
+                });
+            });
         });
 
+        scrollArea.on("wheel", (pointer, deltaX, deltaY) => {
+            scrollY = Phaser.Math.Clamp(
+                scrollY + deltaY,
+                0,
+                maxScroll
+            );
+
+            cardsContainer.y = -scrollY;
+        });
+
+        // Fondo del botón para que se distinga del contenido.
+        const closeButtonBackground = this.add.rectangle(
+            800, 855,
+            150, 45,
+            0x171923
+        ).setStrokeStyle(1, 0x78839c);
+
+        popup.add(closeButtonBackground);
+
+        // Botón para cerrar.
         const closeButton = this.add.text(
-            0, 315,
+            800, 855,
             "[ Cerrar ]",
             {
-                fontSize: "16px",
+                fontSize: "24px",
                 color: "#ff9999"
             }
         ).setOrigin(0.5).setInteractive({ useHandCursor: true });
 
         closeButton.on("pointerdown", () => {
             popup.destroy();
+            maskShape.destroy();
             this.deckPopup = null;
         });
 

@@ -1,4 +1,4 @@
-﻿Nombre,Madera,Piedra,Piel,Metal,Polimero,Baya,Carne,Huevo,Tipo,Cantidad,Durabilidad,Utilidad
+﻿Nombre,Madera,Piedra,Piel,Metal,Polímero,Baya,Carne,Huevo,Tipo,Cantidad,Durabilidad,Utilidad
 Pico de Piedra,1,1,,,,,,,0,,3,Produce 1 [Piedra] cada turno.
 Hacha de Piedra,1,1,,,,,,,0,,3,Produce 1 [Madera] cada turno.
 Hoz de Piedra,1,1,,,,1,,,0,,3,Produce 1 [Baya] cada turno.

@@ -1,0 +1,2 @@
+-Agregar la barra de desplazamiento vertical en el mazo.
+-Investigar porqué no se muestra Polímero en la producción de las cartas de criatura.
