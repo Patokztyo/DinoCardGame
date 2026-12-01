@@ -2,6 +2,8 @@ import Phaser from "phaser";
 import { createPlayer } from "../player.js";
 import { RESOURCE_LIMITS } from "../resources.js";
 import { loadCraftingData } from "../../tools/loadCraftingData.js";
+import { loadCreatures } from "../../creatures/loadCreatures.js";
+import { generateDeck } from "../generateDeck.js";
 
 export class GameScene extends Phaser.Scene {
 
@@ -19,6 +21,7 @@ export class GameScene extends Phaser.Scene {
         this.load.image("Bayas", "/assets/resources/Berry.png");
         this.load.image("Carne", "/assets/resources/Meat.png");
         this.load.image("Huevo", "/assets/resources/Egg.png");
+        this.load.image("Omnívoro", "/assets/resources/Omnivorous.png");
         this.load.image("Dardo Tranquilizante", "/assets/resources/TranquilizerDart.png");
         this.load.image("Flecha Tranquilizante", "/assets/resources/TranquilizerArrow.png");
         this.load.image("Pico de Piedra", "/assets/tools/StonePick.png");
@@ -36,12 +39,55 @@ export class GameScene extends Phaser.Scene {
         this.load.image("Ballesta", "/assets/tools/Crossbow.png");
         this.load.image("Rifle Largo", "/assets/tools/LongneckRifle.png");
         this.load.image("Picana Eléctrica", "/assets/tools/ElectricProd.png");
+        this.load.image("Salud", "/assets/attributes/Health.png");
+        this.load.image("Ataque", "/assets/attributes/Damage.png");
+        this.load.image("Fondo Herbívoro", "/assets/backgrounds/Rainforest.jpg");
+        this.load.image("Fondo Carnívoro", "/assets/backgrounds/Plains.png");
+        this.load.image("Fondo Omnívoro", "/assets/backgrounds/Meadow.jpg");
+        this.load.image("Fondo Ovívoro", "/assets/backgrounds/Mountain.jpg");
     }
 
     create() {
         // Crear los dos jugadores de prueba.
         this.player1 = createPlayer(1);
         this.player2 = createPlayer(2);
+
+        this.creatures = [];
+
+        loadCreatures()
+            .then(creatures => {
+                this.creatures = creatures;
+
+                this.player1.deck = generateDeck(this.creatures);
+                this.player2.deck = generateDeck(this.creatures);
+
+                // Registrar una imagen para cada criatura.
+                this.creatures.forEach(creature => {
+                    const imagePath = `/assets/creatures/${creature.name}.png`;
+
+                    // Evitar registrar una imagen que ya esté cargada.
+                    if (!this.textures.exists(creature.name)) {
+                        this.load.image(creature.name, imagePath);
+                    }
+                });
+
+                // Cuando termine la carga de imágenes, dibujar la carta de prueba.
+                this.load.once("complete", () => {
+                    const sampleCreature = this.creatures.find(
+                        creature => creature.name === "Moschops"
+                    );
+
+                    if (sampleCreature) {
+                        this.drawCreatureCard(sampleCreature, 800, 450);
+                    }
+                });
+
+                // Iniciar la carga de las imágenes que acabamos de registrar.
+                this.load.start();
+            })
+            .catch(error => {
+                console.error("Error al cargar las criaturas:", error);
+            });
 
         this.craftingItems = [];
 
@@ -66,6 +112,253 @@ export class GameScene extends Phaser.Scene {
             color: "#cbd5e1",
             fontStyle: "bold"
         }).setOrigin(0.5);
+    }
+
+    drawCreatureCard(creature, x, y) {
+        const width = 215;
+        const height = 300;
+
+        const rarityFrameColors = {
+            0: 0xffffff, // Común: blanco
+            1: 0x60F048, // Poco común: verde
+            2: 0x3BA1FF, // Raro: azul
+            3: 0xa335ee, // Épico: morado
+            4: 0xFFE200  // Legendario: naranja
+        }
+
+        const rarityBackgroundColors = {
+            0: 0xA3A3A3, // Común: blanco
+            1: 0x5DCF48, // Poco común: verde
+            2: 0x2677B5, // Raro: azul
+            3: 0x701DAB, // Épico: morado
+            4: 0xEDA413  // Legendario: naranja
+        }
+
+        const rarityFrameColor = rarityFrameColors[creature.rarity] ?? 0x78839c;
+        const rarityBackgroundColor = rarityBackgroundColors[creature.rarity] ?? 0x252a38;
+
+        // Marco de la carta.
+        const frame = this.add.rectangle(
+            x, y,
+            width, height,
+            rarityBackgroundColor
+        ).setStrokeStyle(2, rarityFrameColor);
+
+        // Nombre.
+        const nameText = this.add.text(
+            x, y - 135,
+            creature.name,
+            {
+                fontSize: "24px",
+                color: "#ffffff",
+                fontStyle: "bold",
+                align: "center",
+                wordWrap: { width: width - 16 }
+            }
+        ).setOrigin(0.5);
+
+        const cardTypeText = this.add.text(
+            x, y - 116,
+            "Criatura",
+            {
+                fontSize: "12px",
+                color: "#ffffff",
+                fontStyle: "bold",
+                align: "center",
+                wordWrap: { width: width - 16 }
+            }
+        ).setOrigin(0.5);
+
+        // Fondo de la ilustración según la dieta de la criatura.
+        const dietBackgrounds = {
+            0: "Fondo Herbívoro",
+            1: "Fondo Carnívoro",
+            2: "Fondo Omnívoro",
+            3: "Fondo Ovívoro"
+        };
+
+        const backgroundKey = dietBackgrounds[creature.diet];
+
+        // Crear la imagen en el mismo lugar que tenía artBackground.
+        const artImage = this.add.image(
+            x, y - 55,
+            backgroundKey
+        );
+
+        // Mantener la proporción y hacer que quepa dentro de 190 x 102.
+        const artWidth = 190;
+        const artHeight = 102;
+
+        artImage.setDisplaySize(artWidth, artHeight);
+
+        const creatureImage = this.add.image(
+            x,
+            y - 55,
+            creature.name
+        );
+
+        const scale = Math.min(
+            (artWidth - 10) / creatureImage.width,
+            (artHeight - 10) / creatureImage.height
+        );
+
+        creatureImage.setScale(scale);
+
+        // Borde por encima de la imagen, con el color de rareza.
+        const artBorder = this.add.rectangle(
+            x, y - 55,
+            artWidth, artHeight,
+            0x000000,
+            0
+        ).setStrokeStyle(1, rarityFrameColor);
+
+        const propertiesBackground = this.add.rectangle(
+            x, y + 66, 190, 140, 
+            0x171923
+        ).setStrokeStyle(1, rarityFrameColor);
+
+        const healthIcon = this.add.image(
+            x - 60, y + 15, "Salud"
+        ).setDisplaySize(40,40);
+
+        const healthText = this.add.text(
+            x - 33, y + 15,
+            `${creature.health}`,
+            {
+                fontSize: "22px",
+                color: "#ffffff"
+            }
+        ).setOrigin(0.5);
+
+        const attackIcon = this.add.image(
+            x + 45, y + 15, "Ataque"
+        ).setDisplaySize(30,30);
+
+        const attackText = this.add.text(
+            x + 68, y + 15,
+            `${creature.attack}`,
+            {
+                fontSize: "22px",
+                color: "#ffffff"
+            }
+        ).setOrigin(0.5);
+
+        //Mostrar imágen del tipo de dieta.
+        let dietName = "";
+        switch(creature.diet) {
+            case 0:
+                dietName = "Bayas";
+                break;
+            case 1:
+                dietName = "Carne";
+                break;
+            case 2:
+                dietName = "Omnívoro";
+                break;
+            case 3:
+                dietName = "Huevo";
+                break;
+            default:
+                dietName = "Desconocido";
+                break;
+        };
+
+        const dietIcon = this.add.image(
+            x, y - 5, dietName
+        ).setDisplaySize(28,28);
+
+        const dietBackground = this.add.circle(
+            x, y - 5,
+            22, 0x171923
+        ).setStrokeStyle(1, rarityFrameColor);
+
+        // Habilidad.
+        const ability = creature.abilityText?.trim()
+            ? creature.abilityText
+            : "Sin habilidad";
+
+        const abilityText = this.add.text(
+            x, y + 65,
+            ability,
+            {
+                fontSize: "11px",
+                color: "#ffffff",
+                align: "center",
+                wordWrap: { width: width - 25 }
+            }
+        ).setOrigin(0.5);
+
+        // Recursos que corresponden a cada posición de creature.production.
+        // El orden debe coincidir con el arreglo creado en loadCreatures().
+        const productionResources = [
+            "Madera",
+            "Piedra",
+            "Piel",
+            "Metal",
+            "Polímero",
+            "Bayas",
+            "Carne",
+            "Huevo"
+        ];
+
+        // Guardaremos aquí las imágenes y cantidades para agregarlas a la carta.
+        const productionElements = [];
+
+        const producedResources = creature.production
+            .map((amount, index) => ({
+                name: productionResources[index],
+                amount: amount
+            }))
+            .filter(resource => resource.amount > 0);
+
+        // Espacio entre cada recurso mostrado.
+        const itemSpacing = 42;
+
+        // Calcular el punto inicial para que los recursos queden centrados.
+        const startX = x - ((producedResources.length - 1) * itemSpacing) / 2;
+
+        producedResources.forEach((resource, index) => {
+            const resourceX = startX + index * itemSpacing;
+            const resourceY = y + 115;
+
+            const resourceImage = this.add.image(
+                resourceX - 7,
+                resourceY,
+                resource.name
+            ).setDisplaySize(24, 24);
+
+            const resourceAmount = this.add.text(
+                resourceX + 8,
+                resourceY,
+                String(resource.amount),
+                {
+                    fontSize: "14px",
+                    color: "#ffffff",
+                    fontStyle: "bold"
+                }
+            ).setOrigin(0, 0.5);
+
+            productionElements.push(resourceImage, resourceAmount);
+        });
+
+        // Agregar los elementos a una lista permite organizarlos después.
+        return this.add.container(0, 0, [
+            frame,
+            nameText,
+            cardTypeText,
+            artImage,
+            creatureImage,
+            artBorder,
+            propertiesBackground,
+            healthIcon,
+            healthText,
+            attackIcon,
+            attackText,
+            dietBackground,
+            dietIcon,
+            abilityText,
+            ...productionElements
+        ]);
     }
 
     drawResourcesPanel(player, x, y, playerName) {
@@ -362,7 +655,7 @@ export class GameScene extends Phaser.Scene {
 
         // Cementerio y Mazo en las esquinas.
         this.drawPanel(80, 330, 72, 90, "CEMENTERIO");
-        this.drawPanel(1520, 330, 72, 90, "MAZO");
+        this.drawDeckPanel(this.player2, 1520, 330, "Jugador 2");
     }
 
     // --------------------------------------------------
@@ -424,7 +717,7 @@ export class GameScene extends Phaser.Scene {
         });
 
         // Mazo y cementerio en las esquinas superiores de esta mitad.
-        this.drawPanel(80, 570, 72, 90, "MAZO");
+        this.drawDeckPanel(this.player1, 80, 570, "Jugador 1");
         this.drawPanel(1520, 570, 72, 90, "CEMENTERIO");
 
         // Zona de producción y Herramientas.
@@ -479,5 +772,102 @@ export class GameScene extends Phaser.Scene {
                 width: width - 20
             }
         }).setOrigin(0.5);
+    }
+
+    drawDeckPanel(player, x, y, playerName) {
+        const panel = this.add.rectangle(
+            x, y,
+            72, 90,
+            0x252a38
+        ).setStrokeStyle(1, 0x78839c);
+
+        const label = this.add.text(
+            x, y,
+            `MAZO\n${player.deck.length}`,
+            {
+                fontSize: "12px",
+                color: "#ffffff",
+                align: "center"
+            }
+        ).setOrigin(0.5);
+
+        panel.setInteractive({ useHandCursor: true });
+        label.setInteractive({ useHandCursor: true });
+
+        panel.on("pointerdown", () => {
+            this.showDeckPopup(player, playerName);
+        });
+
+        label.on("pointerdown", () => {
+            this.showDeckPopup(player, playerName);
+        });
+    }
+
+    showDeckPopup(player, playerName) {
+        // Cerrar la ventana anterior, si existe.
+        if (this.deckPopup) {
+            this.deckPopup.destroy();
+        }
+
+        const popup = this.add.container(800, 450);
+        this.deckPopup = popup;
+
+        const background = this.add.rectangle(
+            0, 0,
+            600, 700,
+            0x171923,
+            0.98
+        ).setStrokeStyle(2, 0x78839c);
+
+        popup.add(background);
+
+        const title = this.add.text(
+            0, -315,
+            `${playerName} — MAZO (${player.deck.length} cartas)`,
+            {
+                fontSize: "22px",
+                color: "#ffffff",
+                fontStyle: "bold"
+            }
+        ).setOrigin(0.5);
+
+        popup.add(title);
+
+        // Mostrar los nombres de las cartas en dos columnas.
+        player.deck.forEach((creature, index) => {
+            const column = index % 2;
+            const row = Math.floor(index / 2);
+
+            const x = column === 0 ? -260 : 20;
+            const y = -270 + row * 28;
+
+            const cardText = this.add.text(
+                x, y,
+                `${index + 1}. ${creature.name}`,
+                {
+                    fontSize: "14px",
+                    color: "#cbd5e1",
+                    wordWrap: { width: 260 }
+                }
+            );
+
+            popup.add(cardText);
+        });
+
+        const closeButton = this.add.text(
+            0, 315,
+            "[ Cerrar ]",
+            {
+                fontSize: "16px",
+                color: "#ff9999"
+            }
+        ).setOrigin(0.5).setInteractive({ useHandCursor: true });
+
+        closeButton.on("pointerdown", () => {
+            popup.destroy();
+            this.deckPopup = null;
+        });
+
+        popup.add(closeButton);
     }
 }
