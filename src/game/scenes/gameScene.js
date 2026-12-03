@@ -41,10 +41,15 @@ export class GameScene extends Phaser.Scene {
         this.load.image("Picana Eléctrica", "/assets/tools/ElectricProd.png");
         this.load.image("Salud", "/assets/attributes/Health.png");
         this.load.image("Ataque", "/assets/attributes/Damage.png");
+        this.load.image("Dormir", "/assets/attributes/Torpor.png");
         this.load.image("Fondo Herbívoro", "/assets/backgrounds/Rainforest.jpg");
         this.load.image("Fondo Carnívoro", "/assets/backgrounds/Plains.png");
         this.load.image("Fondo Omnívoro", "/assets/backgrounds/Meadow.jpg");
         this.load.image("Fondo Ovívoro", "/assets/backgrounds/Mountain.jpg");
+        this.load.image("Fondo Herramienta", "/assets/backgrounds/WoodTable.jpg");
+        this.load.image("Fondo Doma", "/assets/backgrounds/Experimental.jpg");
+        this.load.image("Fondo Consumible", "/assets/backgrounds/Kitchen.jpg");
+        this.load.image("Desconocido", "/assets/misc/Question.png");
     }
 
     create() {
@@ -56,34 +61,69 @@ export class GameScene extends Phaser.Scene {
 
         loadCreatures()
             .then(creatures => {
-                this.creatures = creatures;
+                this.creatures = [];
+                this.craftingItems = [];
 
-                this.player1.deck = generateDeck(this.creatures);
-                this.player2.deck = generateDeck(this.creatures);
+                Promise.all([
+                    loadCreatures(),
+                    loadCraftingData()
+                ])
+                    .then(([creatures, items]) => {
+                        this.creatures = creatures;
+                        this.craftingItems = items;
 
-                // Registrar una imagen para cada criatura.
-                this.creatures.forEach(creature => {
-                    const imagePath = `/assets/creatures/${creature.name}.png`;
+                        this.player1.deck = generateDeck(this.creatures);
+                        this.player2.deck = generateDeck(this.creatures);
 
-                    // Evitar registrar una imagen que ya esté cargada.
-                    if (!this.textures.exists(creature.name)) {
-                        this.load.image(creature.name, imagePath);
-                    }
-                });
+                        // Registrar imágenes de criaturas.
+                        this.creatures.forEach(creature => {
+                            const imagePath = `/assets/creatures/${creature.name}.png`;
 
-                // Cuando termine la carga de imágenes, dibujar la carta de prueba.
-                this.load.once("complete", () => {
-                    const sampleCreature = this.creatures.find(
-                        creature => creature.name === "Kairuku"
-                    );
+                            if (!this.textures.exists(creature.name)) {
+                                this.load.image(creature.name, imagePath);
+                            }
+                        });
 
-                    if (sampleCreature) {
-                        this.drawCreatureCard(sampleCreature, 800, 450);
-                    }
-                });
+                        // Registrar imágenes de objetos que todavía no estén cargadas.
+                        this.craftingItems.forEach(item => {
+                            if (this.textures.exists(item.name)) {
+                                return;
+                            }
 
-                // Iniciar la carga de las imágenes que acabamos de registrar.
-                this.load.start();
+                            // Ajusta esta ruta si las imágenes de objetos están en otra carpeta
+                            // o tienen nombres de archivo distintos a item.name.
+                            const imagePath = `/assets/tools/${item.name}.png`;
+
+                            this.load.image(item.name, imagePath);
+                        });
+
+                        // Dibujar las cartas de prueba cuando termine la carga.
+                        this.load.once("complete", () => {
+                            const sampleCreature = this.creatures.find(
+                                creature => creature.name === "Dodo"
+                            );
+
+                            if (sampleCreature) {
+                                this.drawCreatureCard(sampleCreature, 800, 450);
+                            }
+
+                            const sampleItem = this.craftingItems.find(
+                                item => item.name === "Lanza de Metal"
+                            );
+
+                            if (sampleItem) {
+                                this.drawItemCard(sampleItem, 1100, 450);
+                            } else {
+                                console.warn("No se encontró el objeto de prueba.");
+                            }
+                        });
+
+                        // Iniciar la carga de las imágenes registradas.
+                        this.load.start();
+                    })
+                    .catch(error => {
+                        console.error("Error al cargar los datos del juego:", error);
+                    });
             })
             .catch(error => {
                 console.error("Error al cargar las criaturas:", error);
@@ -243,6 +283,7 @@ export class GameScene extends Phaser.Scene {
             }
         ).setOrigin(0.5);
 
+
         //Mostrar imágen del tipo de dieta.
         let dietName = "";
         switch(creature.diet) {
@@ -263,9 +304,27 @@ export class GameScene extends Phaser.Scene {
                 break;
         };
 
+        const torporBackground = this.add.rectangle(
+            x + 70, y - 15, 50, 22, 
+            0x171923
+        ).setStrokeStyle(1, rarityFrameColor);
+
+        const torporIcon = this.add.image(
+            x + 60, y - 15, "Dormir"
+        ).setDisplaySize(18,18);
+
+        const torporText = this.add.text(
+            x + 81, y - 15,
+            `${creature.torpor}`,
+            {
+                fontSize: "13px",
+                color: "#ffffff"
+            }
+        ).setOrigin(0.5);
+
         const dietIcon = this.add.image(
             x, y - 5, dietName
-        ).setDisplaySize(28,28);
+        ).setDisplaySize(30,30);
 
         const dietBackground = this.add.circle(
             x, y - 5,
@@ -278,7 +337,7 @@ export class GameScene extends Phaser.Scene {
             : "Sin habilidad";
 
         const abilityText = this.add.text(
-            x, y + 65,
+            x, y + 68,
             ability,
             {
                 fontSize: "11px",
@@ -319,7 +378,7 @@ export class GameScene extends Phaser.Scene {
 
         producedResources.forEach((resource, index) => {
             const resourceX = startX + index * itemSpacing;
-            const resourceY = y + 115;
+            const resourceY = y + 120;
 
             const resourceImage = this.add.image(
                 resourceX - 7,
@@ -355,9 +414,307 @@ export class GameScene extends Phaser.Scene {
             attackIcon,
             attackText,
             dietBackground,
+            torporBackground,
+            torporIcon,
+            torporText,
             dietIcon,
             abilityText,
             ...productionElements
+        ]);
+    }
+
+    drawItemCard(item, x, y) {
+        const width = 215;
+        const height = 300;
+
+        // Color del marco según el tipo de objeto.
+        const itemTypeFrameColors = {
+            0: 0xffffff, // Común: blanco
+            1: 0x60F048, // Poco común: verde
+            2: 0x3BA1FF, // Raro: azul
+            3: 0xa335ee, // Épico: morado
+            4: 0xFFE200  // Legendario: naranja
+        }
+
+        const itemTypeBackgroundColor = {
+            0: 0xA3A3A3, // Común: blanco
+            1: 0x5DCF48, // Poco común: verde
+            2: 0x2677B5, // Raro: azul
+            3: 0x701DAB, // Épico: morado
+            4: 0xEDA413  // Legendario: naranja
+        }
+
+        // Fondo de la ilustración según el tipo de objeto.
+        const itemTypeBackgrounds = {
+            0: "Fondo Herramienta",
+            1: "Fondo Doma",
+            2: null,
+            3: "Fondo Consumible"
+        };
+
+        const frameColorKey = itemTypeFrameColors[item.rarity] ?? 0x78839c;
+        const backgroundColorKey = itemTypeBackgroundColor[item.rarity] ?? 0x78839c;
+        const backgroundKey = itemTypeBackgrounds[item.type];
+
+        // Marco de la carta.
+        const frame = this.add.rectangle(
+            x, y,
+            width, height,
+            backgroundColorKey
+        ).setStrokeStyle(2, frameColorKey);
+
+        // Nombre del objeto.
+        const nameText = this.add.text(
+            x, y - 135,
+            item.name,
+            {
+                fontSize: "22px",
+                color: "#ffffff",
+                fontStyle: "bold",
+                align: "center",
+                wordWrap: { width: width - 16 }
+            }
+        ).setOrigin(0.5);
+
+        // Nombre del tipo.
+        const itemTypeNames = {
+            0: "Herramienta",
+            1: "Domesticación",
+            2: "Munición",
+            3: "Consumible"
+        };
+
+        const cardTypeText = this.add.text(
+            x, y - 116,
+            itemTypeNames[item.type] ?? "Objeto",
+            {
+                fontSize: "12px",
+                color: "#ffffff",
+                fontStyle: "bold",
+                align: "center",
+                wordWrap: { width: width - 16 }
+            }
+        ).setOrigin(0.5);
+
+        // Fondo de la ilustración, si ese tipo tiene uno asignado.
+        const artWidth = 190;
+        const artHeight = 102;
+
+        let artImage = null;
+
+        if (backgroundKey && this.textures.exists(backgroundKey)) {
+            artImage = this.add.image(
+                x, y - 55,
+                backgroundKey
+            ).setDisplaySize(artWidth, artHeight);
+        }
+
+        // Imagen del objeto.
+        let itemImage = null;
+
+        if (this.textures.exists(item.name)) {
+            itemImage = this.add.image(
+                x, y - 55,
+                item.name
+            );
+
+            const scale = Math.min(
+                (artWidth - 10) / itemImage.width,
+                (artHeight - 10) / itemImage.height
+            );
+
+            itemImage.setScale(scale);
+        } else {
+            console.warn(`No se encontró la textura del objeto: ${item.name}`);
+        }
+
+        // Borde de la ilustración.
+        const artBorder = this.add.rectangle(
+            x, y - 55,
+            artWidth, artHeight,
+            0x000000,
+            0
+        ).setStrokeStyle(1, frameColorKey);
+
+        // Panel de información.
+        const propertiesBackground = this.add.rectangle(
+            x, y + 66,
+            190, 140,
+            0x171923
+        ).setStrokeStyle(1, frameColorKey);
+
+        // Utilidad del objeto.
+        const utility = item.utility?.trim()
+            ? item.utility
+            : "Sin utilidad";
+
+        const utilityText = this.add.text(
+            x, y + 65,
+            utility,
+            {
+                fontSize: "11px",
+                color: "#ffffff",
+                align: "center",
+                wordWrap: { width: width - 25 }
+            }
+        ).setOrigin(0.5);
+
+        let attackIcon = null;
+        let attackText = null;
+
+        if (item.damage > 0) {
+            const iconType = {
+                0: "Ataque",
+                1: "Dormir"
+            };
+
+            const iconSize = {
+                0: 30,
+                1: 26
+            };
+
+            const damageImageKey = iconType[item.type];
+            const imageSizeKey = iconSize[item.type];
+
+            attackIcon = this.add.image(
+                x - 15, y + 115, damageImageKey
+            ).setDisplaySize(imageSizeKey, imageSizeKey);
+
+            attackText = this.add.text(
+                x + 15, y + 115,
+                `${item.damage}`,
+                {
+                    fontSize: "20px",
+                    color: "#ffffff"
+                }
+            ).setOrigin(0.5);
+        }
+        else {
+            attackIcon = this.add.image(
+                x - 15, y + 115
+            ).setDisplaySize(30, 30);
+
+            attackText = this.add.text(
+                x + 15, y + 115
+            ).setOrigin(0.5);
+        };
+        
+        // Recursos que corresponden a cada clave de item.production.
+        const productionResources = {
+            wood: "Madera",
+            stone: "Piedra",
+            hide: "Piel",
+            metal: "Metal",
+            polymer: "Polímero",
+            berry: "Bayas",
+            meat: "Carne",
+            egg: "Huevo"
+        };
+
+        // Aquí guardaremos las imágenes y cantidades producidas.
+        const productionElements = [];
+
+        const producedResources = Object.entries(item.production ?? {})
+            .map(([resource, amount]) => ({
+                name: productionResources[resource],
+                amount: Number(amount)
+            }))
+            .filter(resource =>
+                resource.name &&
+                Number.isFinite(resource.amount) &&
+                resource.amount > 0
+            );
+
+        // Espacio entre cada recurso mostrado.
+        const itemSpacing = 42;
+
+        // Calcular el punto inicial para centrar los recursos.
+        const startX = x - ((producedResources.length - 1) * itemSpacing) / 2;
+
+        producedResources.forEach((resource, index) => {
+            const resourceX = startX + index * itemSpacing;
+            const resourceY = y + 120;
+
+            const resourceImage = this.add.image(
+                resourceX - 7,
+                resourceY,
+                resource.name
+            ).setDisplaySize(24, 24);
+
+            const resourceAmount = this.add.text(
+                resourceX + 8,
+                resourceY,
+                String(resource.amount),
+                {
+                    fontSize: "14px",
+                    color: "#ffffff",
+                    fontStyle: "bold"
+                }
+            ).setOrigin(0, 0.5);
+
+            productionElements.push(resourceImage, resourceAmount);
+        });
+
+
+        // Cantidad y durabilidad, si el objeto tiene esos valores.
+        const itemStats = [];
+
+        if (item.durability != null && Number(item.durability) > 0) {
+            itemStats.push(`${item.currentDurability} / ${item.durability}`);
+        }
+
+        const statsText = this.add.text(
+            x, y + 22,
+            itemStats.join(""),
+            {
+                fontSize: "14px",
+                color: "#ffffff",
+                align: "center",
+                wordWrap: { width: width - 20 }
+            }
+        ).setOrigin(0.5);
+
+        console.log(
+            item.name,
+            "durabilidad actual:", item.currentDurability,
+            "durabilidad máxima:", item.durability
+        );
+
+        const currentDurability = Number(
+            item.currentDurability ?? item.durability
+        );
+
+        const maxDurability = Number(item.durability);
+
+        const durabilityBar = Number.isFinite(currentDurability) &&
+            Number.isFinite(maxDurability) &&
+            maxDurability > 0
+                ? drawDurabilityBar(
+                    this,
+                    x - 90,
+                    y + 2,
+                    180,
+                    10,
+                    currentDurability,
+                    maxDurability
+                )
+                : null;
+
+        // Agregar todos los elementos a la carta.
+        return this.add.container(0, 0, [
+            frame,
+            nameText,
+            cardTypeText,
+            ...(artImage ? [artImage] : []),
+            ...(itemImage ? [itemImage] : []),
+            artBorder,
+            propertiesBackground,
+            utilityText,
+            statsText,
+            attackIcon,
+            attackText,
+            ...productionElements,
+            ...(durabilityBar ? [durabilityBar] : [])
         ]);
     }
 
@@ -953,15 +1310,16 @@ export class GameScene extends Phaser.Scene {
         const mask = maskShape.createGeometryMask();
         cardsContainer.setMask(mask);
 
-        // Calcular cuánto contenido hay y cuánto se puede desplazar.
-        const rows = Math.ceil(player.deck.length / columns);
-        const contentHeight =
-            rows * cardHeight + (rows - 1) * verticalGap;
+        // Calcular el contenido usando las cartas únicas que se dibujan.
+        const rows = Math.ceil(uniqueCards.length / columns);
+        const contentHeight = rows > 0
+            ? rows * cardHeight + (rows - 1) * verticalGap
+            : 0;
 
         const maxScroll = Math.max(0, contentHeight - viewHeight);
         let scrollY = 0;
 
-        // Capturar la rueda del mouse sobre el área de cartas.
+        // Área que recibe la rueda del mouse.
         const scrollArea = this.add.rectangle(
             viewX + viewWidth / 2,
             viewY + viewHeight / 2,
@@ -972,6 +1330,89 @@ export class GameScene extends Phaser.Scene {
         ).setInteractive();
 
         popup.add(scrollArea);
+
+        // Barra de desplazamiento.
+        const scrollbarX = 1565;
+        const scrollbarWidth = 12;
+
+        const scrollbarTrack = this.add.rectangle(
+            scrollbarX,
+            viewY + viewHeight / 2,
+            scrollbarWidth,
+            viewHeight,
+            0x252a38
+        ).setStrokeStyle(1, 0x78839c);
+
+        popup.add(scrollbarTrack);
+
+        // El pulgar no puede ser más alto que la pista.
+        const thumbHeight = contentHeight > 0
+            ? Math.min(
+                viewHeight,
+                Math.max(40, viewHeight * (viewHeight / contentHeight))
+            )
+            : viewHeight;
+
+        const thumbTravel = viewHeight - thumbHeight;
+
+        const scrollbarThumb = this.add.rectangle(
+            scrollbarX,
+            viewY + thumbHeight / 2,
+            scrollbarWidth,
+            thumbHeight,
+            0x78839c
+        ).setInteractive({ useHandCursor: true });
+
+        popup.add(scrollbarThumb);
+
+        // Actualizar las cartas y la posición de la barra.
+        const updateScroll = (newScrollY) => {
+            scrollY = Phaser.Math.Clamp(newScrollY, 0, maxScroll);
+            cardsContainer.y = -scrollY;
+
+            const ratio = maxScroll > 0 ? scrollY / maxScroll : 0;
+
+            scrollbarThumb.y =
+                viewY + thumbHeight / 2 + ratio * thumbTravel;
+        };
+
+        // Controlar el arrastre de la barra.
+        let isDraggingScrollbar = false;
+        let dragOffsetY = 0;
+
+        const onScrollbarPointerMove = (pointer) => {
+            if (!isDraggingScrollbar) {
+                return;
+            }
+
+            const minThumbY = viewY + thumbHeight / 2;
+            const maxThumbY = viewY + viewHeight - thumbHeight / 2;
+
+            const newThumbY = Phaser.Math.Clamp(
+                pointer.y - dragOffsetY,
+                minThumbY,
+                maxThumbY
+            );
+
+            const ratio = thumbTravel > 0
+                ? (newThumbY - minThumbY) / thumbTravel
+                : 0;
+
+            updateScroll(ratio * maxScroll);
+        };
+
+        const stopScrollbarDrag = () => {
+            isDraggingScrollbar = false;
+        };
+
+        scrollbarThumb.on("pointerdown", (pointer) => {
+            isDraggingScrollbar = true;
+            dragOffsetY = pointer.y - scrollbarThumb.y;
+        });
+
+        this.input.on("pointermove", onScrollbarPointerMove);
+        this.input.on("pointerup", stopScrollbarDrag);
+        this.input.on("pointerupoutside", stopScrollbarDrag);
 
         // Fondo del encabezado, por encima de las cartas.
         const titleBackground = this.add.rectangle(
@@ -1085,13 +1526,7 @@ export class GameScene extends Phaser.Scene {
         });
 
         scrollArea.on("wheel", (pointer, deltaX, deltaY) => {
-            scrollY = Phaser.Math.Clamp(
-                scrollY + deltaY,
-                0,
-                maxScroll
-            );
-
-            cardsContainer.y = -scrollY;
+            updateScroll(scrollY + deltaY);
         });
 
         // Fondo del botón para que se distinga del contenido.
@@ -1113,7 +1548,11 @@ export class GameScene extends Phaser.Scene {
             }
         ).setOrigin(0.5).setInteractive({ useHandCursor: true });
 
-        closeButton.on("pointerdown", () => {
+                closeButton.on("pointerdown", () => {
+            this.input.off("pointermove", onScrollbarPointerMove);
+            this.input.off("pointerup", stopScrollbarDrag);
+            this.input.off("pointerupoutside", stopScrollbarDrag);
+
             popup.destroy();
             maskShape.destroy();
             this.deckPopup = null;
@@ -1121,4 +1560,38 @@ export class GameScene extends Phaser.Scene {
 
         popup.add(closeButton);
     }
+}
+
+function getDurabilityColor(currentDurability, maxDurability) {
+    if (currentDurability <= 1 || currentDurability / maxDurability <= 0.2) {
+        return 0xff0000; // Rojo
+    }
+
+    if (currentDurability / maxDurability <= 0.5) {
+        return 0xffff00; // Amarillo
+    }
+
+    return 0x00ff00; // Verde
+}
+
+function drawDurabilityBar(scene, x, y, width, height, current, max) {
+    if (max == null || max <= 0 || current == null) {
+        return null;
+    }
+
+    const ratio = Phaser.Math.Clamp(current / max, 0, 1);
+    const color = getDurabilityColor(current, max);
+
+    // Crear el gráfico sin agregarlo directamente a la escena.
+    const bar = scene.make.graphics({ x: 0, y: 0, add: false });
+
+    // Fondo de la barra.
+    bar.fillStyle(0x333333, 1);
+    bar.fillRect(x, y, width, height);
+
+    // Durabilidad restante.
+    bar.fillStyle(color, 1);
+    bar.fillRect(x, y, width * ratio, height);
+
+    return bar;
 }

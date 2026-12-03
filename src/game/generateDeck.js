@@ -31,7 +31,10 @@ export function generateDeck(creatures) {
 
             const selectedCreature = creaturesOfRarity[randomIndex];
 
-            deck.push(selectedCreature);
+            deck.push({
+                ...selectedCreature,
+                production: [...selectedCreature.production]
+            });
         }
     }
 

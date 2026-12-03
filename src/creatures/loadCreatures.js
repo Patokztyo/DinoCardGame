@@ -30,7 +30,7 @@ export async function loadCreatures() {
             "Piedra",
             "Piel",
             "Metal",
-            "Polimero",
+            "Polímero",
             "Baya",
             "Carne",
             "Huevo"

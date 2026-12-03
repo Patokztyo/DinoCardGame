@@ -32,6 +32,18 @@ export async function loadCraftingData() {
         Huevo: "egg"
     };
 
+    // Columnas que representan la producción por turno.
+    const productionColumns = {
+        MaderaProd: "wood",
+        PiedraProd: "stone",
+        PielProd: "hide",
+        MetalProd: "metal",
+        PolímeroProd: "polymer",
+        BayaProd: "berry",
+        CarneProd: "meat",
+        HuevoProd: "egg"
+    };
+
     // Convertir cada fila en un objeto de fabricación.
     const craftingItems = result.data.map(row => {
 
@@ -47,28 +59,58 @@ export async function loadCraftingData() {
                     : Number(value);
         }
 
-        // Interpretar cantidad y durabilidad.
-        const quantity =
-            row["Cantidad"] === "" || row["Cantidad"] == null
-                ? 1
-                : Number(row["Cantidad"]);
+        // Construir la producción del objeto.
+        const production = {};
 
-        const durability =
-            row["Durabilidad"] === "" || row["Durabilidad"] == null
+        for (const [column, resource] of Object.entries(productionColumns)) {
+            const value = row[column];
+
+            // Ignorar recursos sin producción especificada.
+            if (value !== "" && value != null) {
+                production[resource] = Number(value);
+            }
+        }
+
+        // Interpretar rareza.
+        const rarity =
+            row["Rareza"] === "" || row["Rareza"] == null
                 ? null
-                : Number(row["Durabilidad"]);
+                : Number(row["Rareza"]);
 
+        // Interpretar tipo.
         const type =
             row["Tipo"] === "" || row["Tipo"] == null
                 ? null
                 : Number(row["Tipo"]);
 
+        // Interpretar ataque.
+        const damage =
+            row["Ataque"] === "" || row["Ataque"] == null
+                ? 0
+                : Number(row["Ataque"]);
+
+        // Interpretar cantidad.
+        const quantity =
+            row["Cantidad"] === "" || row["Cantidad"] == null
+                ? 1
+                : Number(row["Cantidad"]);
+
+        // Interpretar durabilidad.
+        const durability =
+            row["Durabilidad"] === "" || row["Durabilidad"] == null
+                ? null
+                : Number(row["Durabilidad"]);
+
         // Crear el objeto.
         return createCraftingItem(
             row["Nombre"].trim(),
             cost,
+            production,
+            rarity,
             type,
+            damage,
             quantity,
+            durability,
             durability,
             row["Utilidad"]?.trim() ?? ""
         );

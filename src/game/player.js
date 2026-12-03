@@ -2,6 +2,7 @@ export function createPlayer(id) {
     return {
         id: id,
         health: 10,
+        turn: 0,
 
         resources: {
             //Materiales
@@ -22,6 +23,17 @@ export function createPlayer(id) {
             medicine: 0,
             vegetableCake: 0,
             meatCake: 0,
+        },
+
+        production: {
+            wood: 0,
+            stone: 0,
+            hide: 0,
+            metal: 0,
+            polymer: 0,
+            berry: 0,
+            meat: 0,
+            egg: 0,
         },
 
         deck: [],

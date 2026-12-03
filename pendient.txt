@@ -1,2 +1,4 @@
--Agregar la barra de desplazamiento vertical en el mazo.
--Investigar porqué no se muestra Polímero en la producción de las cartas de criatura.
+-Hacer interfaz y lógica para Cementerio, Zona de Combate y de Producción.
+-Hacer interfaz de Mano.
+-Hacer la lógica del combate.
+-Indagar más en la implementación de la interfaz con la lógica.
