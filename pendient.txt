@@ -1,4 +1,4 @@
 -Hacer interfaz y lógica para Cementerio, Zona de Combate y de Producción.
--Hacer interfaz de Mano.
 -Hacer la lógica del combate.
--Indagar más en la implementación de la interfaz con la lógica.
+-Modificar tamaño e interfaz de cartas para mejorar sensación, probando rotación de cartas por ejemplo.
+-Arreglar error de Mazo y Cementerio.

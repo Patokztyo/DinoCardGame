@@ -4,7 +4,7 @@ import { loadCreatures } from "../creatures/loadCreatures";
 import { loadCraftingData } from "../tools/loadCraftingData";
 import { setupInitialToolbelt } from "./setupToolbelt";
 import { addResource } from "./resources";
-import { craftItem } from "./craftItem";
+import { craftItem } from "./crafting";
 
 // Orden de los recursos que producen las criaturas.
 const RESOURCE_ORDER = [
@@ -135,6 +135,9 @@ export function turnProduction(player) {
     // Actualizar la producción total.
     calculateProduction(player);
 
+    // Guardar las cantidades anteriores.
+    const previousResources = { ...player.resources };
+
     // Añadir los recursos respetando sus límites.
     for (const resource of RESOURCE_ORDER) {
 
@@ -145,7 +148,20 @@ export function turnProduction(player) {
         }
     }
 
-    return player.resources;
+    // Identificar qué recursos cambiaron.
+    const updatedResources = {};
+
+    for (const resource of Object.keys(player.resources)) {
+
+        if (previousResources[resource] !== player.resources[resource]) {
+            updatedResources[resource] = player.resources[resource];
+        }
+    }
+
+    return {
+        resources: player.resources,
+        updatedResources
+    };
 }
 
 

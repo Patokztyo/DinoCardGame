@@ -1,9 +1,6 @@
 import Phaser from "phaser";
-import { createPlayer } from "../player.js";
 import { RESOURCE_LIMITS } from "../resources.js";
-import { loadCraftingData } from "../../tools/loadCraftingData.js";
-import { loadCreatures } from "../../creatures/loadCreatures.js";
-import { generateDeck } from "../generateDeck.js";
+import { gameStart, craftPlayerItem } from "../setupGame.js";
 
 export class GameScene extends Phaser.Scene {
 
@@ -50,109 +47,88 @@ export class GameScene extends Phaser.Scene {
         this.load.image("Fondo Doma", "/assets/backgrounds/Experimental.jpg");
         this.load.image("Fondo Consumible", "/assets/backgrounds/Kitchen.jpg");
         this.load.image("Desconocido", "/assets/misc/Question.png");
+        this.load.image("Fabricación", "/assets/misc/Crafting.png");
+        this.load.image("Reverso Carta", "/assets/misc/ReverseCard.png");
     }
 
-    create() {
-        // Crear los dos jugadores de prueba.
-        this.player1 = createPlayer(1);
-        this.player2 = createPlayer(2);
-
-        this.creatures = [];
-
-        loadCreatures()
-            .then(creatures => {
-                this.creatures = [];
-                this.craftingItems = [];
-
-                Promise.all([
-                    loadCreatures(),
-                    loadCraftingData()
-                ])
-                    .then(([creatures, items]) => {
-                        this.creatures = creatures;
-                        this.craftingItems = items;
-
-                        this.player1.deck = generateDeck(this.creatures);
-                        this.player2.deck = generateDeck(this.creatures);
-
-                        // Registrar imágenes de criaturas.
-                        this.creatures.forEach(creature => {
-                            const imagePath = `/assets/creatures/${creature.name}.png`;
-
-                            if (!this.textures.exists(creature.name)) {
-                                this.load.image(creature.name, imagePath);
-                            }
-                        });
-
-                        // Registrar imágenes de objetos que todavía no estén cargadas.
-                        this.craftingItems.forEach(item => {
-                            if (this.textures.exists(item.name)) {
-                                return;
-                            }
-
-                            // Ajusta esta ruta si las imágenes de objetos están en otra carpeta
-                            // o tienen nombres de archivo distintos a item.name.
-                            const imagePath = `/assets/tools/${item.name}.png`;
-
-                            this.load.image(item.name, imagePath);
-                        });
-
-                        // Dibujar las cartas de prueba cuando termine la carga.
-                        this.load.once("complete", () => {
-                            const sampleCreature = this.creatures.find(
-                                creature => creature.name === "Dodo"
-                            );
-
-                            if (sampleCreature) {
-                                this.drawCreatureCard(sampleCreature, 800, 450);
-                            }
-
-                            const sampleItem = this.craftingItems.find(
-                                item => item.name === "Lanza de Metal"
-                            );
-
-                            if (sampleItem) {
-                                this.drawItemCard(sampleItem, 1100, 450);
-                            } else {
-                                console.warn("No se encontró el objeto de prueba.");
-                            }
-                        });
-
-                        // Iniciar la carga de las imágenes registradas.
-                        this.load.start();
-                    })
-                    .catch(error => {
-                        console.error("Error al cargar los datos del juego:", error);
-                    });
-            })
-            .catch(error => {
-                console.error("Error al cargar las criaturas:", error);
-            });
-
-        this.craftingItems = [];
-
-        loadCraftingData()
-            .then(items => {
-                this.craftingItems = items;
-            })
-            .catch(error => {
-                console.error("Error al cargar los objetos de fabricación:", error);
-            });
+    async create() {
 
         this.cameras.main.setBackgroundColor("#171923");
 
-        // Dibujar las dos mitades del tablero.
-        this.drawPlayer2Board();
-        this.drawSharedBattlefield();
-        this.drawPlayer1Board();
+        try {
 
-        // Título y separación visual.
-        this.add.text(800, 450, "CAMPO DE BATALLA", {
-            fontSize: "12px",
-            color: "#cbd5e1",
-            fontStyle: "bold"
-        }).setOrigin(0.5);
+            // 1. Inicializar la partida mediante la lógica central.
+            this.gameState = await gameStart();
+
+            // 2. Obtener referencias a los jugadores.
+            this.player1 = this.gameState.players[0];
+            this.player2 = this.gameState.players[1];
+
+            // 3. Obtener los datos cargados.
+            this.creatures = this.gameState.creatures;
+            this.craftingItems = this.gameState.items;
+
+            // 4. Registrar imágenes de criaturas.
+            this.creatures.forEach(creature => {
+
+                if (!this.textures.exists(creature.name)) {
+
+                    const imagePath =
+                        `/assets/creatures/${creature.name}.png`;
+
+                    this.load.image(creature.name, imagePath);
+                }
+            });
+
+            // 5. Registrar imágenes de objetos.
+            this.craftingItems.forEach(item => {
+
+                if (!this.textures.exists(item.name)) {
+
+                    const imagePath =
+                        `/assets/tools/${item.name}.png`;
+
+                    this.load.image(item.name, imagePath);
+                }
+            });
+
+            // 6. Esperar a que terminen las cargas adicionales.
+            if (this.load.list.size > 0) {
+
+                await new Promise(resolve => {
+
+                    this.load.once("complete", resolve);
+
+                    this.load.start();
+                });
+            }
+
+            // 7. Dibujar el tablero.
+            this.drawPlayer2Board();
+            this.drawSharedBattlefield();
+            this.drawPlayer1Board();
+            this.refreshBoardZones();
+
+            // Título y separación visual.
+            this.add.text(800, 450, "CAMPO DE BATALLA", {
+                fontSize: "12px",
+                color: "#cbd5e1",
+                fontStyle: "bold"
+            }).setOrigin(0.5);
+
+            console.log("Partida inicializada:", this.gameState);
+
+        }
+        catch (error) {
+
+            console.error(
+                "Error al inicializar la partida:",
+                error
+            );
+
+        }
     }
+
 
     drawCreatureCard(creature, x, y) {
         const width = 215;
@@ -718,67 +694,295 @@ export class GameScene extends Phaser.Scene {
         ]);
     }
 
-    drawResourcesPanel(player, x, y, playerName) {
-        const panel = this.add.rectangle(
+    drawPlayerZonePanel(player, x, y, width, height, label, cards, cardType, visualKey, maxSlots) {
+
+        // Eliminar el panel anterior si se necesita actualizar.
+        if (player[visualKey]) {
+            player[visualKey].destroy();
+        }
+
+        const panel = this.add.container(0, 0);
+        player[visualKey] = panel;
+
+        // Fondo de la zona.
+        const background = this.add.rectangle(
             x, y,
-            260, 50,
+            width, height,
             0x252a38
         ).setStrokeStyle(1, 0x78839c);
 
-        const label = this.add.text(
-            x, y,
-            "RECURSOS\nClic para ver cantidades",
+        panel.add(background);
+
+        // Título de la zona.
+        const title = this.add.text(
+            x, y - height / 2 + 15,
+            label,
             {
                 fontSize: "12px",
                 color: "#ffffff",
-                align: "center"
+                align: "center",
+                fontStyle: "bold",
+                wordWrap: { width: width - 15 }
             }
         ).setOrigin(0.5);
 
-        // Hacer que el panel responda al clic.
-        panel.setInteractive({ useHandCursor: true });
-        label.setInteractive({ useHandCursor: true });
+        panel.add(title);
 
-        panel.on("pointerdown", () => {
-            this.showResourcesPopup(player, playerName);
+        // Si no hay cartas, dejamos visible únicamente el panel.
+        if (!cards || cards.length === 0) {
+            return panel;
+        }
+
+        const cardScale = 0.28;
+        const cardSpacing = maxSlots === 4 ? 65 : 78;
+
+        // Centrar las cartas disponibles en la zona.
+        const totalCards = cards.length;
+
+        cards.forEach((card, index) => {
+
+            const cardX = x + (
+                index - (totalCards - 1) / 2
+            ) * cardSpacing;
+
+            const cardY = y + 13;
+
+            let cardContainer;
+
+            if (cardType === "creature") {
+                cardContainer = this.drawCreatureCard(card, 0, 0);
+            } else {
+                cardContainer = this.drawItemCard(card, 0, 0);
+            }
+
+            cardContainer
+                .setScale(cardScale)
+                .setPosition(cardX, cardY);
+
+            // Las cartas del Jugador 2 se muestran reveladas,
+            // pero giradas 180 grados.
+            if (player === this.player2) {
+                cardContainer.setRotation(
+                    Phaser.Math.DegToRad(180)
+                );
+            }
+
+            panel.add(cardContainer);
         });
 
-        label.on("pointerdown", () => {
-            this.showResourcesPopup(player, playerName);
+        return panel;
+    }
+
+
+    refreshBoardZones() {
+
+        // Jugador 1.
+        this.drawPlayerZonePanel(
+            this.player1,
+            800, 635, 283, 130,
+            "ZONA DE PRODUCCIÓN",
+            this.player1.productionZone,
+            "creature",
+            "productionZoneVisual",
+            4
+        );
+
+        this.drawPlayerZonePanel(
+            this.player1,
+            450, 635, 283, 130,
+            "CINTURÓN DE HERRAMIENTAS",
+            this.player1.toolbelt,
+            "item",
+            "toolbeltVisual",
+            3
+        );
+
+        this.drawPlayerZonePanel(
+            this.player1,
+            1150, 635, 283, 130,
+            "ESPACIO DE DOMESTICACIÓN",
+            this.player1.tamingSlot ? [this.player1.tamingSlot] : [],
+            "item",
+            "tamingSlotVisual",
+            1
+        );
+
+        // Jugador 2.
+        this.drawPlayerZonePanel(
+            this.player2,
+            800, 265, 283, 130,
+            "ZONA DE PRODUCCIÓN",
+            this.player2.productionZone,
+            "creature",
+            "productionZoneVisual",
+            4
+        );
+
+        this.drawPlayerZonePanel(
+            this.player2,
+            450, 265, 283, 130,
+            "ESPACIO DE DOMESTICACIÓN",
+            this.player2.tamingSlot ? [this.player2.tamingSlot] : [],
+            "item",
+            "tamingSlotVisual",
+            1
+        );
+
+        this.drawPlayerZonePanel(
+            this.player2,
+            1150, 265, 283, 130,
+            "CINTURÓN DE HERRAMIENTAS",
+            this.player2.toolbelt,
+            "item",
+            "toolbeltVisual",
+            3
+        );
+
+        // Campo de batalla.
+        this.drawCreatureSlots(this.player2, 650, 390);
+        this.drawCreatureSlots(this.player1, 650, 510);
+    }
+    
+    drawResourcesPanel(player, x, y, playerName) {
+
+        // Eliminar el panel anterior si necesitamos actualizarlo.
+        if (player.resourcesPanel) {
+            player.resourcesPanel.destroy();
+        }
+
+        const panel = this.add.container(0, 0);
+        player.resourcesPanel = panel;
+
+        // Fondo del panel.
+        const background = this.add.rectangle(
+            x, y,
+            260, 200,
+            0x252a38
+        ).setStrokeStyle(1, 0x78839c);
+
+        panel.add(background);
+
+        // Título.
+        const title = this.add.text(
+            x, y - 82,
+            `${playerName} — RECURSOS`,
+            {
+                fontSize: "16px",
+                color: "#ffffff",
+                fontStyle: "bold"
+            }
+        ).setOrigin(0.5);
+
+        panel.add(title);
+
+        // Nombre legible y textura de cada recurso.
+        const resourceNames = {
+            wood: "Madera",
+            stone: "Piedra",
+            hide: "Piel",
+            metal: "Metal",
+            polymer: "Polímero",
+            berry: "Bayas",
+            meat: "Carne",
+            egg: "Huevo",
+            tranquilizerArrow: "Flecha Tranquilizante",
+            tranquilizerDart: "Dardo Tranquilizante"
+        };
+
+        const keys = Object.keys(resourceNames);
+
+        keys.forEach((key, index) => {
+
+            const column = Math.floor(index / 5);
+            const row = index % 5;
+
+            const resourceX = column === 0 ? x - 55 : x + 65;
+            const resourceY = y - 45 + row * 30;
+
+            const image = this.add.image(
+                resourceX - 30,
+                resourceY,
+                resourceNames[key]
+            ).setDisplaySize(24, 24);
+
+            const amount = player.resources[key] ?? 0;
+            const limit = RESOURCE_LIMITS[key] ?? 0;
+
+            const amountText = this.add.text(
+                resourceX - 12,
+                resourceY,
+                `${amount}/${limit}`,
+                {
+                    fontSize: "14px",
+                    color: "#ffffff",
+                    fontStyle: "bold"
+                }
+            ).setOrigin(0, 0.5);
+
+            panel.add(image);
+            panel.add(amountText);
         });
     }
 
     drawCraftingPanel(x, y, width, height, player, playerName) {
+
         const panel = this.add.rectangle(
             x, y,
             width, height,
             0x252a38
         ).setStrokeStyle(1, 0x78839c);
 
-        const label = this.add.text(
+        // Imagen del botón de fabricación.
+        const craftingImage = this.add.image(
             x, y,
-            "MENÚ DE FABRICACIÓN",
-            {
-                fontSize: "12px",
-                color: "#ffffff",
-                align: "center"
-            }
-        ).setOrigin(0.5);
+            "Fabricación"
+        );
 
+        // Ajustar la imagen al tamaño del panel.
+        craftingImage.setDisplaySize(
+            width - 10,
+            height - 10
+        );
+
+        // Hacer que ambos elementos respondan al clic.
         panel.setInteractive({ useHandCursor: true });
-        label.setInteractive({ useHandCursor: true });
+        craftingImage.setInteractive({ useHandCursor: true });
 
         panel.on("pointerdown", () => {
             this.showCraftingPopup(player, playerName);
         });
 
-        label.on("pointerdown", () => {
+        craftingImage.on("pointerdown", () => {
             this.showCraftingPopup(player, playerName);
         });
     }
 
+    refreshResourcesPanels() {
+
+        this.drawResourcesPanel(
+            this.player1,
+            145,
+            750,
+            "Jugador 1"
+        );
+
+        this.drawResourcesPanel(
+            this.player2,
+            1455,
+            150,
+            "Jugador 2"
+        );
+    }
+    
     showCraftingPopup(player, playerName) {
-        // Cerrar la ventana anterior, si existe.
+
+        // Solo el jugador activo puede fabricar.
+        if (player !== this.gameState.currentPlayer) {
+            console.warn("No es el turno de este jugador.");
+            return;
+        }
+
+        // Cerrar la ventana anterior.
         if (this.craftingPopup) {
             this.craftingPopup.destroy();
         }
@@ -808,9 +1012,10 @@ export class GameScene extends Phaser.Scene {
         popup.add(title);
 
         if (!this.craftingItems || this.craftingItems.length === 0) {
+
             const loadingText = this.add.text(
                 0, 0,
-                "Cargando objetos de fabricación...",
+                "No hay objetos de fabricación disponibles.",
                 {
                     fontSize: "18px",
                     color: "#ffffff"
@@ -818,47 +1023,85 @@ export class GameScene extends Phaser.Scene {
             ).setOrigin(0.5);
 
             popup.add(loadingText);
+
         } else {
+
+            const resourceImages = {
+                wood: "Madera",
+                stone: "Piedra",
+                hide: "Piel",
+                metal: "Metal",
+                polymer: "Polímero",
+                berry: "Bayas",
+                meat: "Carne",
+                egg: "Huevo"
+            };
+
             this.craftingItems.forEach((item, index) => {
+
                 const column = Math.floor(index / 10);
                 const row = index % 10;
 
                 const x = column === 0 ? -295 : 45;
                 const y = -260 + row * 60;
 
+                // Fondo interactivo de la fila.
+                const rowBackground = this.add.rectangle(
+                    x + 80, y,
+                    320, 52,
+                    0x343b4c,
+                    0.45
+                ).setInteractive({ useHandCursor: true });
+
+                popup.add(rowBackground);
+
+                // Imagen del objeto.
+                const imageKey = this.textures.exists(item.name)
+                    ? item.name
+                    : "Desconocido";
+
                 const itemImage = this.add.image(
-                    x - 30, y, item.name
+                    x - 30, y,
+                    imageKey
                 ).setDisplaySize(36, 36);
 
                 popup.add(itemImage);
 
-                const resourceImages = {
-                    wood: "Madera",
-                    stone: "Piedra",
-                    hide: "Piel",
-                    metal: "Metal",
-                    polymer: "Polímero",
-                    berry: "Bayas",
-                    meat: "Carne",
-                    egg: "Huevo"
-                };
+                // Nombre del objeto.
+                const itemName = this.add.text(
+                    x + 5, y - 14,
+                    item.name,
+                    {
+                        fontSize: "13px",
+                        color: "#ffffff",
+                        fontStyle: "bold"
+                    }
+                ).setOrigin(0, 0.5);
 
+                popup.add(itemName);
+
+                // Mostrar los materiales necesarios.
                 let resourceX = x + 5;
 
-                Object.entries(item.cost)
-                    .filter(([resource, amount]) => amount > 0)
+                Object.entries(item.cost ?? {})
+                    .filter(([resource, amount]) =>
+                        resourceImages[resource] &&
+                        Number(amount) > 0
+                    )
                     .forEach(([resource, amount]) => {
+
                         const imageKey = resourceImages[resource];
 
                         const resourceImage = this.add.image(
-                            resourceX, y, imageKey
-                        ).setDisplaySize(24, 24);
+                            resourceX, y + 13,
+                            imageKey
+                        ).setDisplaySize(20, 20);
 
                         const resourceAmount = this.add.text(
-                            resourceX + 17, y,
+                            resourceX + 13, y + 13,
                             String(amount),
                             {
-                                fontSize: "13px",
+                                fontSize: "11px",
                                 color: "#cbd5e1"
                             }
                         ).setOrigin(0, 0.5);
@@ -866,11 +1109,17 @@ export class GameScene extends Phaser.Scene {
                         popup.add(resourceImage);
                         popup.add(resourceAmount);
 
-                        resourceX += 65;
+                        resourceX += 42;
                     });
+
+                // Al seleccionar la fila, intentar fabricar.
+                rowBackground.on("pointerdown", () => {
+                    this.handleCraftingSelection(item);
+                });
             });
         }
 
+        // Botón para cerrar.
         const closeButton = this.add.text(
             0, 365,
             "[ Cerrar ]",
@@ -881,11 +1130,178 @@ export class GameScene extends Phaser.Scene {
         ).setOrigin(0.5).setInteractive({ useHandCursor: true });
 
         closeButton.on("pointerdown", () => {
+
             popup.destroy();
             this.craftingPopup = null;
+            this.toolReplacementPopup = null;
         });
 
         popup.add(closeButton);
+    }
+
+    
+    handleCraftingSelection(item) {
+
+        const result = craftPlayerItem(
+            this.gameState,
+            item.name
+        );
+
+        // Si el cinturón está lleno, solicitar un reemplazo.
+        if (result.requiresSlotChoice) {
+
+            this.showToolReplacementPopup(item);
+
+            return;
+        }
+
+        this.handleCraftingResult(result);
+    }
+
+    
+    showToolReplacementPopup(item) {
+
+        // Eliminar una ventana anterior.
+        if (this.toolReplacementPopup) {
+            this.toolReplacementPopup.destroy();
+        }
+
+        const popup = this.add.container(800, 450);
+        this.toolReplacementPopup = popup;
+
+        const background = this.add.rectangle(
+            0, 0,
+            500, 350,
+            0x171923,
+            1
+        ).setStrokeStyle(2, 0x78839c);
+
+        popup.add(background);
+
+        const title = this.add.text(
+            0, -135,
+            "CINTURÓN DE HERRAMIENTAS LLENO",
+            {
+                fontSize: "20px",
+                color: "#ffffff",
+                fontStyle: "bold"
+            }
+        ).setOrigin(0.5);
+
+        popup.add(title);
+
+        const description = this.add.text(
+            0, -100,
+            `Selecciona qué herramienta reemplazar por ${item.name}:`,
+            {
+                fontSize: "13px",
+                color: "#cbd5e1",
+                align: "center"
+            }
+        ).setOrigin(0.5);
+
+        popup.add(description);
+
+        const player = this.gameState.currentPlayer;
+
+        player.toolbelt.forEach((tool, index) => {
+
+            const y = -45 + index * 65;
+
+            const option = this.add.rectangle(
+                0, y,
+                400, 50,
+                0x343b4c
+            ).setInteractive({ useHandCursor: true });
+
+            const optionText = this.add.text(
+                0, y,
+                `${index + 1}. ${tool.name}`,
+                {
+                    fontSize: "16px",
+                    color: "#ffffff"
+                }
+            ).setOrigin(0.5);
+
+            popup.add(option);
+            popup.add(optionText);
+
+            option.on("pointerdown", () => {
+
+                // Intentar fabricar reemplazando la herramienta elegida.
+                const result = craftPlayerItem(
+                    this.gameState,
+                    item.name,
+                    index
+                );
+
+                popup.destroy();
+                this.toolReplacementPopup = null;
+
+                this.handleCraftingResult(result);
+            });
+        });
+
+        // Cancelar el reemplazo.
+        const cancelButton = this.add.text(
+            0, 125,
+            "[ Cancelar ]",
+            {
+                fontSize: "16px",
+                color: "#ff9999"
+            }
+        ).setOrigin(0.5).setInteractive({ useHandCursor: true });
+
+        cancelButton.on("pointerdown", () => {
+
+            popup.destroy();
+            this.toolReplacementPopup = null;
+        });
+
+        popup.add(cancelButton);
+    }
+
+    handleCraftingResult(result) {
+
+        if (!this.craftingPopup || !this.craftingPopup.active) {
+            return;
+        }
+
+        // Eliminar el mensaje anterior.
+        if (this.craftingFeedback) {
+            this.craftingFeedback.destroy();
+        }
+
+        const messageColor = result.success
+            ? "#7CFC90"
+            : "#ff7777";
+
+        this.craftingFeedback = this.add.text(
+            0, 325,
+            result.message,
+            {
+                fontSize: "14px",
+                color: messageColor,
+                align: "center",
+                wordWrap: { width: 850 }
+            }
+        ).setOrigin(0.5);
+
+        this.craftingPopup.add(this.craftingFeedback);
+
+        if (result.success) {
+            this.updateResourceDisplay();
+
+            console.log("Fabricación exitosa:", result);
+        } else {
+            console.warn("No se pudo fabricar:", result.message);
+        }
+    }
+
+    //Actualiza todo lo relacionado con los valores mostrados en la interfaz
+    updateResourceDisplay() {
+        this.refreshResourcesPanels();
+        this.refreshBoardZones();
     }
 
     showResourcesPopup(player, playerName) {
@@ -991,27 +1407,32 @@ export class GameScene extends Phaser.Scene {
         const color = 0x252a38;
 
         // Identificación del jugador.
-        this.add.text(30, 20, "JUGADOR 2", {
+        this.add.text(1425, 15, "JUGADOR 2", {
             fontSize: "18px",
             color: "#ffffff",
             fontStyle: "bold"
         });
+        this.add.image(1547, 24, "Salud").setDisplaySize(30, 30);
+        this.add.text(1565, 17, this.player2.health);
 
-        // Recursos, salud y fabricación en el borde superior.
-        this.drawCraftingPanel(560, 30, 260, 50, this.player2, "Jugador 2");
-        this.drawPanel(800, 30, 180, 50, "SALUD: " + this.player2.health + " / 10");
-        this.drawResourcesPanel(this.player2, 1040, 30, "Jugador 2");
+        this.drawResourcesPanel(
+            this.player2, 1455, 150, "Jugador 2"
+        );
+
+        this.drawCraftingPanel(
+            1380, 310, 80, 80, this.player2, "Jugador 2"
+        );
 
         // Mano del jugador 2: cartas ocultas.
-        this.drawPanel(800, 110, 300, 90, "MANO: 5 CARTAS");
+        this.drawPanel(
+            800, 110, 700, 140,
+            `MANO: ${this.player2.hand.length} CARTAS`
+        );
 
-        // Zona de Producción, Herramientas y domesticación.
-        this.drawPanel(800, 250, 320, 120, "ZONA DE PRODUCCIÓN");
-        this.drawPanel(460, 250, 240, 120, "ESPACIO DE DOMESTICACIÓN");
-        this.drawPanel(1140, 250, 240, 120, "CINTURÓN DE HERRAMIENTAS");
+        this.drawPlayer2Hand();
 
         // Cementerio y Mazo en las esquinas.
-        this.drawPanel(80, 330, 72, 90, "CEMENTERIO");
+        this.drawGraveyardPanel(this.player2, 80, 330);
         this.drawDeckPanel(this.player2, 1520, 330, "Jugador 2");
     }
 
@@ -1033,31 +1454,77 @@ export class GameScene extends Phaser.Scene {
             color: "#cbd5e1"
         }).setOrigin(0, 0.5);
 
-        this.drawCreatureSlots(2, 650, 390);
-
         // Fila del jugador 1.
         this.add.text(230, 495, "Jugador 1", {
             fontSize: "12px",
             color: "#cbd5e1"
         }).setOrigin(0, 0.5);
-
-        this.drawCreatureSlots(1, 650, 510);
     }
 
-    drawCreatureSlots(playerId, startX, y) {
+    drawCreatureSlots(player, startX, y) {
+
+        const visualKey = "battlefieldVisual";
+
+        // Eliminar la representación anterior.
+        if (!player[visualKey]) {
+            player[visualKey] = this.add.container(0, 0);
+        } else {
+            player[visualKey].removeAll(true);
+        }
+
+        const battlefieldContainer = player[visualKey];
+
         for (let i = 0; i < 3; i++) {
+
             const x = startX + (i * 150);
 
-            this.add.rectangle(
+            // Fondo del espacio.
+            const slotBackground = this.add.rectangle(
                 x, y,
                 72, 90,
                 0x343b4c
             ).setStrokeStyle(2, 0x78839c);
 
-            this.add.text(x, y, `Espacio ${i + 1}`, {
-                fontSize: "12px",
-                color: "#ffffff"
-            }).setOrigin(0.5);
+            battlefieldContainer.add(slotBackground);
+
+            const creature = player.battlefield[i];
+
+            if (creature) {
+
+                // Dibujar la criatura.
+                const card = this.drawCreatureCard(
+                    creature,
+                    0,
+                    0
+                );
+
+                card
+                    .setScale(0.28)
+                    .setPosition(x, y);
+
+                // Girar las cartas del Jugador 2.
+                if (player === this.player2) {
+                    card.setRotation(
+                        Phaser.Math.DegToRad(180)
+                    );
+                }
+
+                battlefieldContainer.add(card);
+
+            } else {
+
+                const emptyText = this.add.text(
+                    x, y,
+                    `Espacio ${i + 1}`,
+                    {
+                        fontSize: "11px",
+                        color: "#ffffff",
+                        align: "center"
+                    }
+                ).setOrigin(0.5);
+
+                battlefieldContainer.add(emptyText);
+            }
         }
     }
 
@@ -1067,47 +1534,191 @@ export class GameScene extends Phaser.Scene {
 
     drawPlayer1Board() {
         // Identificación del jugador.
-        this.add.text(30, 850, "JUGADOR 1", {
+        this.add.text(15, 875, "JUGADOR 1", {
             fontSize: "18px",
             color: "#ffffff",
             fontStyle: "bold"
         });
+        this.add.image(142, 884, "Salud").setDisplaySize(30, 30);
+        this.add.text(160, 877, this.player1.health);
 
         // Mazo y cementerio en las esquinas superiores de esta mitad.
         this.drawDeckPanel(this.player1, 80, 570, "Jugador 1");
-        this.drawPanel(1520, 570, 72, 90, "CEMENTERIO");
-
-        // Zona de producción y Herramientas.
-        this.drawPanel(800, 650, 320, 120, "ZONA DE PRODUCCIÓN");
-        this.drawPanel(460, 650, 240, 120, "CINTURÓN DE HERRAMIENTAS");
-        this.drawPanel(1140, 650, 240, 120, "ESPACIO DE DOMESTICACIÓN");
+        this.drawGraveyardPanel(this.player1, 1520, 570);
 
         // Mano del jugador 1.
         this.drawHand();
 
-        // Recursos, salud y fabricación en el borde inferior.
-        //this.drawPanel(560, 870, 260, 50, "RECURSOS");
-        this.drawResourcesPanel(this.player1, 560, 870, "Jugador 1");
-        this.drawPanel(800, 870, 180, 50, "SALUD: " + this.player1.health + " / 10");
-        this.drawCraftingPanel(1040, 870, 260, 50, this.player1, "Jugador 1");
+        // Recursos y fabricación del jugador 1.
+        this.drawResourcesPanel(
+            this.player1, 145, 750, "Jugador 1"
+        );
+
+        this.drawCraftingPanel(
+            210, 590, 80, 80, this.player1, "Jugador 1"
+        );
     }
 
-    drawHand() {
-        // Dibujamos nueve espacios, aunque al inicio tenga cinco cartas.
-        for (let i = 0; i < 9; i++) {
-            const x = 440 + (i * 90);
+    drawPlayer2Hand() {
 
-            this.add.rectangle(
-                x, 790,
-                72, 90,
-                0x343b4c
-            ).setStrokeStyle(2, 0x78839c);
-
-            this.add.text(x, 790, `Carta ${i + 1}`, {
-                fontSize: "12px",
-                color: "#ffffff"
-            }).setOrigin(0.5);
+        // Eliminar la representación anterior si necesitamos redibujar la mano.
+        if (this.player2HandContainer) {
+            this.player2HandContainer.destroy();
         }
+
+        this.player2HandContainer = this.add.container(0, 0);
+
+        const hand = this.player2.hand;
+
+        // Dimensiones originales de las cartas.
+        const cardWidth = 215;
+        const cardHeight = 300;
+
+        // Escala y separación entre cartas.
+        const cardScale = 0.4;
+        const cardSpacing = 90;
+
+        // Calcular la posición inicial para mantener la mano centrada.
+        const totalCards = hand.length;
+
+        hand.forEach((card, index) => {
+
+            // Distribuir las cartas simétricamente respecto al centro.
+            const x = 800 + (
+                index - (totalCards - 1) / 2
+            ) * cardSpacing;
+
+            const y = 110;
+
+            // Crear el reverso de la carta.
+            const cardBack = this.add.image(
+                0,
+                0,
+                "Reverso Carta"
+            );
+
+            // Ajustar la imagen al tamaño de una carta.
+            cardBack
+                .setDisplaySize(cardWidth, cardHeight)
+                .setRotation(Phaser.Math.DegToRad(180));
+
+            // Crear un contenedor para facilitar el escalado.
+            const cardContainer = this.add.container(0, 0, [
+                cardBack
+            ]);
+
+            cardContainer.setScale(cardScale);
+            cardContainer.setPosition(x, y);
+
+            this.player2HandContainer.add(cardContainer);
+        });
+    }
+    
+    drawHand() {
+        // Eliminar la representación anterior si necesitamos redibujar la mano.
+        if (this.handContainer) {
+            this.handContainer.destroy();
+        }
+
+        this.handContainer = this.add.container(0, 0);
+
+        const hand = this.player1.hand;
+        const cardScale = 0.4;
+        const cardSpacing = 90;
+
+        // Calcular la posición inicial para mantener la mano centrada.
+        const totalCards = hand.length;
+
+        hand.forEach((creature, index) => {
+
+            // Distribuir las cartas simétricamente respecto al centro.
+            const x = 800 + (
+                index - (totalCards - 1) / 2
+            ) * cardSpacing;
+
+            const y = 778;
+
+            // Dibujar la carta en el origen para facilitar su escalado.
+            const card = this.drawCreatureCard(creature, 0, 0);
+
+            // Reducir la carta completa y colocarla en la mano.
+            card.setScale(cardScale);
+            card.setPosition(x, y);
+
+            this.handContainer.add(card);
+        });
+    }
+
+    drawCardStack(player, x, y, width, height, containerName) {
+
+        // Eliminar la representación anterior.
+        if (player[containerName]) {
+            player[containerName].destroy();
+        }
+
+        // El contenedor tendrá como origen el centro del mazo o cementerio.
+        const stack = this.add.container(x, y);
+        stack.setDepth(1);
+
+        player[containerName] = stack;
+
+        const cardCount = containerName === "deckVisual"
+            ? player.deck.length
+            : player.graveyard.length;
+
+        if (cardCount === 0) {
+            return stack;
+        }
+
+        // Determinar si las cartas pertenecen al Jugador 2.
+        const rotation = player === this.player2
+            ? Phaser.Math.DegToRad(180)
+            : 0;
+
+        // Crear tres cartas ligeramente desplazadas para simular una pila.
+        const offsets = [
+            { x: -3, y: 3 },
+            { x: 0, y: 0 },
+            { x: 3, y: -3 }
+        ];
+
+        offsets.forEach(offset => {
+
+            const cardBack = this.add.image(
+                offset.x,
+                offset.y,
+                "Reverso Carta"
+            );
+
+            cardBack
+                .setDisplaySize(width - 8, height - 8)
+                .setRotation(rotation);
+
+            stack.add(cardBack);
+        });
+
+        return stack;
+    }
+
+    updateCardContainers() {
+
+        // Actualizar el mazo y cementerio del Jugador 1.
+        this.drawCardStack(
+            this.player1, 80, 570, 86, 120, "deckVisual"
+        );
+
+        this.drawCardStack(
+            this.player1, 1520, 570, 86, 120, "graveyardVisual"
+        );
+
+        // Actualizar el mazo y cementerio del Jugador 2.
+        this.drawCardStack(
+            this.player2, 1520, 330, 86, 120, "deckVisual"
+        );
+
+        this.drawCardStack(
+            this.player2, 80, 330, 86, 120, "graveyardVisual"
+        );
     }
 
     // --------------------------------------------------
@@ -1132,21 +1743,38 @@ export class GameScene extends Phaser.Scene {
     }
 
     drawDeckPanel(player, x, y, playerName) {
+
         const panel = this.add.rectangle(
             x, y,
-            72, 90,
+            86, 120,
             0x252a38
         ).setStrokeStyle(1, 0x78839c);
 
+        panel.setDepth(0);
+
+        // Mostrar el reverso si el mazo contiene cartas.
+        this.drawCardStack(
+            player,
+            x,
+            y,
+            86,
+            120,
+            "deckVisual"
+        );
+
+        // Texto de cantidad, siempre por encima de las cartas.
         const label = this.add.text(
-            x, y,
+            x, y + 48,
             `MAZO\n${player.deck.length}`,
             {
                 fontSize: "12px",
                 color: "#ffffff",
-                align: "center"
+                align: "center",
+                backgroundColor: "#171923"
             }
         ).setOrigin(0.5);
+
+        label.setDepth(2);
 
         panel.setInteractive({ useHandCursor: true });
         label.setInteractive({ useHandCursor: true });
@@ -1158,6 +1786,71 @@ export class GameScene extends Phaser.Scene {
         label.on("pointerdown", () => {
             this.showDeckPopup(player, playerName);
         });
+    }
+
+    drawGraveyardPanel(player, x, y) {
+
+        const panel = this.add.rectangle(
+            x, y,
+            86, 120,
+            0x252a38
+        ).setStrokeStyle(1, 0x78839c);
+
+        panel.setDepth(0);
+
+        // Mostrar el reverso si hay cartas en el cementerio.
+        this.drawCardStack(
+            player,
+            x,
+            y,
+            86,
+            120,
+            "graveyardVisual"
+        );
+
+        const label = this.add.text(
+            x, y + 48,
+            `CEMENTERIO\n${player.graveyard.length}`,
+            {
+                fontSize: "11px",
+                color: "#ffffff",
+                align: "center",
+                backgroundColor: "#171923"
+            }
+        ).setOrigin(0.5);
+
+        label.setDepth(2);
+
+        // Permitir abrir el Cementerio.
+        panel.setInteractive({ useHandCursor: true });
+        label.setInteractive({ useHandCursor: true });
+
+        panel.on("pointerdown", () => {
+            this.showGraveyardPopup(player);
+        });
+
+        label.on("pointerdown", () => {
+            this.showGraveyardPopup(player);
+        });
+
+        return panel;
+    }
+
+    showCardCollectionPopup(player, playerName, collectionName) {
+        const cards = player[collectionName] ?? [];
+
+        const collectionLabel = collectionName === "deck"
+            ? "MAZO"
+            : "CEMENTERIO";
+        this.showCardCollectionPopup(player, playerName, "deck");
+    }
+
+    showGraveyardPopup(player) {
+        const playerName = player === this.player1
+            ? "Jugador 1"
+            : "Jugador 2";
+
+        this.showCardCollectionPopup(player, playerName, "graveyard");
     }
 
     showDeckPopup(player, playerName) {
@@ -1205,7 +1898,7 @@ export class GameScene extends Phaser.Scene {
         // Agrupar las cartas repetidas por nombre.
         const groupedDeck = new Map();
 
-        player.deck.forEach(creature => {
+        cards.forEach(creature => {
             if (groupedDeck.has(creature.name)) {
                 groupedDeck.get(creature.name).count++;
             } else {
@@ -1426,7 +2119,7 @@ export class GameScene extends Phaser.Scene {
         // Encabezado, por encima de su fondo.
         const title = this.add.text(
             800, 45,
-            `${playerName} — MAZO (${player.deck.length} cartas)`,
+            `${playerName} — ${collectionLabel} (${cards.length} cartas)`,
             {
                 fontSize: "22px",
                 color: "#ffffff",
