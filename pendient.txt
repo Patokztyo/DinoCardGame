@@ -1,4 +1,2 @@
--Hacer interfaz y lógica para Cementerio, Zona de Combate y de Producción.
--Hacer la lógica del combate.
--Modificar tamaño e interfaz de cartas para mejorar sensación, probando rotación de cartas por ejemplo.
--Arreglar error de Mazo y Cementerio.
+-Establecer que cuando un jugador llega a 0 de salud el otro gana la partida.
+-Hacer que la partida funcione en ambas direcciones de los jugadores.

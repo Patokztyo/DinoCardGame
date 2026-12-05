@@ -2,6 +2,7 @@ export function createPlayer(id) {
     return {
         id: id,
         health: 10,
+        damage: 0,
         turn: 0,
 
         resources: {
@@ -39,12 +40,13 @@ export function createPlayer(id) {
         deck: [],
         hand: [],
 
-        battlefield: [],
+        battlefield: [null, null, null],
         productionZone: [],
         graveyard: [],
 
         toolbelt: [],
         tamingSlot: null,
+        tamingTarget: null,
 
         hasAttackedThisTurn: false
     };

@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import { RESOURCE_LIMITS } from "../resources.js";
-import { gameStart, craftPlayerItem } from "../setupGame.js";
+import { gameStart, craftPlayerItem, endPlayerTurn, startTaming, continueTaming, placeTamedCreature } from "../setupGame.js";
+import { getDietFoodText, getFeedingCost } from "../taming.js";
 
 export class GameScene extends Phaser.Scene {
 
@@ -108,6 +109,24 @@ export class GameScene extends Phaser.Scene {
             this.drawSharedBattlefield();
             this.drawPlayer1Board();
             this.refreshBoardZones();
+            this.drawEndTurnButton();
+            this.createDropZones();
+
+            // Un clic pequeño no se considera arrastre.
+            this.input.dragDistanceThreshold = 6;
+
+            // El clic derecho se usa para ampliar cartas.
+            this.input.mouse?.disableContextMenu();
+
+            // Clic en un lugar vacío: deseleccionar la carta.
+            this.input.on("pointerdown", (pointer, currentlyOver) => {
+                if (currentlyOver.length === 0) {
+                    this.clearHandSelection();
+                }
+            });
+
+            this.drawHand();
+            this.drawTurnIndicator();
 
             // Título y separación visual.
             this.add.text(800, 450, "CAMPO DE BATALLA", {
@@ -632,16 +651,23 @@ export class GameScene extends Phaser.Scene {
         });
 
 
-        // Cantidad y durabilidad, si el objeto tiene esos valores.
-        const itemStats = [];
+        // Durabilidad restante (la que se reduce al comenzar cada turno).
+        const maxDurability = Number(item.durability);
 
-        if (item.durability != null && Number(item.durability) > 0) {
-            itemStats.push(`${item.currentDurability} / ${item.durability}`);
-        }
+        const currentDurability = Number(
+            item.remainingDurability ??
+            item.currentDurability ??
+            item.durability
+        );
+
+        const hasDurability =
+            Number.isFinite(maxDurability) &&
+            maxDurability > 0 &&
+            Number.isFinite(currentDurability);
 
         const statsText = this.add.text(
             x, y + 22,
-            itemStats.join(""),
+            hasDurability ? `${currentDurability} / ${maxDurability}` : "",
             {
                 fontSize: "14px",
                 color: "#ffffff",
@@ -650,33 +676,17 @@ export class GameScene extends Phaser.Scene {
             }
         ).setOrigin(0.5);
 
-        console.log(
-            item.name,
-            "durabilidad actual:", item.currentDurability,
-            "durabilidad máxima:", item.durability
-        );
-
-        const currentDurability = Number(
-            item.currentDurability ?? item.durability
-        );
-
-        const maxDurability = Number(item.durability);
-
-        const durabilityBar = Number.isFinite(currentDurability) &&
-            Number.isFinite(maxDurability) &&
-            maxDurability > 0
-                ? drawDurabilityBar(
-                    this,
-                    x - 90,
-                    y + 2,
-                    180,
-                    10,
-                    currentDurability,
-                    maxDurability
-                )
-                : null;
-
-        // Agregar todos los elementos a la carta.
+        const durabilityBar = hasDurability
+            ? drawDurabilityBar(
+                this,
+                x - 90,
+                y + 2,
+                180,
+                10,
+                currentDurability,
+                maxDurability
+            )
+            : null;
         return this.add.container(0, 0, [
             frame,
             nameText,
@@ -734,7 +744,7 @@ export class GameScene extends Phaser.Scene {
         }
 
         const cardScale = 0.28;
-        const cardSpacing = maxSlots === 4 ? 65 : 78;
+        const cardSpacing = maxSlots === 3 ? 78 : 65;
 
         // Centrar las cartas disponibles en la zona.
         const totalCards = cards.length;
@@ -761,6 +771,9 @@ export class GameScene extends Phaser.Scene {
 
             // Las cartas del Jugador 2 se muestran reveladas,
             // pero giradas 180 grados.
+
+            this.enableCardPreview(cardContainer, card, cardType);
+
             if (player === this.player2) {
                 cardContainer.setRotation(
                     Phaser.Math.DegToRad(180)
@@ -773,7 +786,6 @@ export class GameScene extends Phaser.Scene {
         return panel;
     }
 
-
     refreshBoardZones() {
 
         // Jugador 1.
@@ -784,7 +796,7 @@ export class GameScene extends Phaser.Scene {
             this.player1.productionZone,
             "creature",
             "productionZoneVisual",
-            4
+            3
         );
 
         this.drawPlayerZonePanel(
@@ -815,7 +827,7 @@ export class GameScene extends Phaser.Scene {
             this.player2.productionZone,
             "creature",
             "productionZoneVisual",
-            4
+            3
         );
 
         this.drawPlayerZonePanel(
@@ -841,6 +853,93 @@ export class GameScene extends Phaser.Scene {
         // Campo de batalla.
         this.drawCreatureSlots(this.player2, 650, 390);
         this.drawCreatureSlots(this.player1, 650, 510);
+
+        // Criaturas en proceso de domesticación.
+        this.drawTamingTarget(this.player1, 1360, 650);
+        this.drawTamingTarget(this.player2, 240, 250);
+    }
+
+    // Dibujar la criatura que se está domesticando junto al
+    // Espacio de Domesticación.
+    drawTamingTarget(player, x, y) {
+
+        if (player.tamingTargetVisual) {
+            player.tamingTargetVisual.destroy();
+        }
+
+        // Si la carta pendiente estaba seleccionada, se va a redibujar.
+        if (
+            player === this.player1 &&
+            this.selectedHandCard?.source === "taming"
+        ) {
+            this.selectedHandCard = null;
+            this.updateDropZoneHighlights(false);
+        }
+
+        const container = this.add.container(0, 0).setDepth(10);
+        player.tamingTargetVisual = container;
+
+        const creature = player.tamingTarget;
+
+        if (!creature) {
+            return container;
+        }
+
+        const isPlayer2 = player === this.player2;
+
+        const card = this.drawCreatureCard(creature, 0, 0);
+
+        card
+            .setScale(0.28)
+            .setPosition(x, y);
+
+        if (isPlayer2) {
+            card.setRotation(Phaser.Math.DegToRad(180));
+        }
+
+        const progress = creature.torporProgress ?? 0;
+
+        let status;
+        let statusColor = "#facc15";
+
+        if (creature.isTamed) {
+            status = "¡DOMESTICADO!\nColócalo en el tablero";
+            statusColor = "#7CFC90";
+        } else if (creature.isAsleep) {
+            status = `DORMIDO\nNecesita ${getFeedingCost(creature)} de ${getDietFoodText(creature)}`;
+        } else {
+            status = `DURMIENDO\nDormir ${progress}/${creature.torpor}`;
+        }
+
+        const label = this.add.text(
+            x, isPlayer2 ? y - 58 : y + 58,
+            status,
+            {
+                fontSize: "10px",
+                color: statusColor,
+                fontStyle: "bold",
+                align: "center"
+            }
+        ).setOrigin(0.5);
+
+        container.add(label);
+        container.add(card);
+
+        if (isPlayer2) {
+            this.enableCardPreview(card, creature, "creature");
+            return container;
+        }
+
+        // La carta del Jugador 1 se puede arrastrar o seleccionar
+        // igual que las de la mano para continuar la domesticación.
+        card.home = { x, y, rotation: 0, scale: 0.28 };
+        card.source = "taming";
+        card.creature = creature;
+
+        const canPlay = this.gameState.currentPlayer === this.player1;
+        this.makeHandCardInteractive(card, canPlay);
+
+        return container;
     }
     
     drawResourcesPanel(player, x, y, playerName) {
@@ -987,15 +1086,33 @@ export class GameScene extends Phaser.Scene {
             this.craftingPopup.destroy();
         }
 
+        // Cancelar cualquier carta seleccionada en la mano.
+        this.clearHandSelection();
+
         const popup = this.add.container(800, 450);
+
+        // Siempre por encima del tablero, la mano y los mensajes del juego.
+        popup.setDepth(1000);
+
         this.craftingPopup = popup;
+
+        // Capa oscura que cubre todo el tablero y bloquea sus clics.
+        const overlay = this.add.rectangle(
+            0, 0,
+            1600, 900,
+            0x000000,
+            0.55
+        ).setInteractive();
+
+        popup.add(overlay);
 
         const background = this.add.rectangle(
             0, 0,
             1000, 800,
             0x171923,
             0.98
-        ).setStrokeStyle(2, 0x78839c);
+        ).setStrokeStyle(2, 0x78839c)
+        .setInteractive();
 
         popup.add(background);
 
@@ -1167,6 +1284,7 @@ export class GameScene extends Phaser.Scene {
         }
 
         const popup = this.add.container(800, 450);
+        popup.setDepth(1100);
         this.toolReplacementPopup = popup;
 
         const background = this.add.rectangle(
@@ -1174,7 +1292,8 @@ export class GameScene extends Phaser.Scene {
             500, 350,
             0x171923,
             1
-        ).setStrokeStyle(2, 0x78839c);
+        ).setStrokeStyle(2, 0x78839c)
+        .setInteractive();
 
         popup.add(background);
 
@@ -1413,7 +1532,7 @@ export class GameScene extends Phaser.Scene {
             fontStyle: "bold"
         });
         this.add.image(1547, 24, "Salud").setDisplaySize(30, 30);
-        this.add.text(1565, 17, this.player2.health);
+        this.player2HealthText = this.add.text(1565, 17, this.player2.health);
 
         this.drawResourcesPanel(
             this.player2, 1455, 150, "Jugador 2"
@@ -1421,12 +1540,6 @@ export class GameScene extends Phaser.Scene {
 
         this.drawCraftingPanel(
             1380, 310, 80, 80, this.player2, "Jugador 2"
-        );
-
-        // Mano del jugador 2: cartas ocultas.
-        this.drawPanel(
-            800, 110, 700, 140,
-            `MANO: ${this.player2.hand.length} CARTAS`
         );
 
         this.drawPlayer2Hand();
@@ -1502,6 +1615,7 @@ export class GameScene extends Phaser.Scene {
                     .setScale(0.28)
                     .setPosition(x, y);
 
+                this.enableCardPreview(card, creature, "creature");
                 // Girar las cartas del Jugador 2.
                 if (player === this.player2) {
                     card.setRotation(
@@ -1540,7 +1654,7 @@ export class GameScene extends Phaser.Scene {
             fontStyle: "bold"
         });
         this.add.image(142, 884, "Salud").setDisplaySize(30, 30);
-        this.add.text(160, 877, this.player1.health);
+        this.player1HealthText = this.add.text(160, 877, this.player1.health);
 
         // Mazo y cementerio en las esquinas superiores de esta mitad.
         this.drawDeckPanel(this.player1, 80, 570, "Jugador 1");
@@ -1559,6 +1673,7 @@ export class GameScene extends Phaser.Scene {
         );
     }
 
+    
     drawPlayer2Hand() {
 
         // Eliminar la representación anterior si necesitamos redibujar la mano.
@@ -1575,20 +1690,33 @@ export class GameScene extends Phaser.Scene {
         const cardHeight = 300;
 
         // Escala y separación entre cartas.
-        const cardScale = 0.4;
-        const cardSpacing = 90;
+        const cardScale = 0.6;
+        const cardSpacing = 85;
 
-        // Calcular la posición inicial para mantener la mano centrada.
+        // Inclinación máxima de las cartas exteriores.
+        const maxRotation = 12;
+
         const totalCards = hand.length;
 
         hand.forEach((card, index) => {
 
             // Distribuir las cartas simétricamente respecto al centro.
-            const x = 800 + (
-                index - (totalCards - 1) / 2
-            ) * cardSpacing;
+            const centerOffset = index - (totalCards - 1) / 2;
 
-            const y = 110;
+            const x = 800 + centerOffset * cardSpacing;
+
+            // Las cartas suben progresivamente conforme se alejan del centro.
+            const maxDrop = 35;
+            const distanceFromCenter = Math.abs(centerOffset);
+
+            const y = 100 - distanceFromCenter * (
+                maxDrop / Math.max(1, (totalCards - 1) / 1.2)
+            );
+
+            // Calcular la inclinación del abanico.
+            const rotation = centerOffset * (
+                maxRotation / Math.max(1, (totalCards - 1) / 2)
+            );
 
             // Crear el reverso de la carta.
             const cardBack = this.add.image(
@@ -1600,7 +1728,9 @@ export class GameScene extends Phaser.Scene {
             // Ajustar la imagen al tamaño de una carta.
             cardBack
                 .setDisplaySize(cardWidth, cardHeight)
-                .setRotation(Phaser.Math.DegToRad(180));
+                .setRotation(
+                    Phaser.Math.DegToRad(180 - rotation)
+                );
 
             // Crear un contenedor para facilitar el escalado.
             const cardContainer = this.add.container(0, 0, [
@@ -1614,36 +1744,60 @@ export class GameScene extends Phaser.Scene {
         });
     }
     
-    drawHand() {
-        // Eliminar la representación anterior si necesitamos redibujar la mano.
+        drawHand() {
+
         if (this.handContainer) {
             this.handContainer.destroy();
         }
 
-        this.handContainer = this.add.container(0, 0);
+        // Por encima del tablero.
+        this.handContainer = this.add.container(0, 0).setDepth(10);
+
+        this.selectedHandCard = null;
+        this.draggedCard = null;
+        this.updateDropZoneHighlights(false);
 
         const hand = this.player1.hand;
-        const cardScale = 0.4;
-        const cardSpacing = 90;
-
-        // Calcular la posición inicial para mantener la mano centrada.
+        const cardScale = 0.6;
+        const cardSpacing = 85;
+        const maxRotation = 12;
         const totalCards = hand.length;
+
+        // Solo se puede jugar durante el turno del Jugador 1.
+        const canPlay = this.gameState?.currentPlayer === this.player1;
 
         hand.forEach((creature, index) => {
 
-            // Distribuir las cartas simétricamente respecto al centro.
-            const x = 800 + (
-                index - (totalCards - 1) / 2
-            ) * cardSpacing;
+            const centerOffset = index - (totalCards - 1) / 2;
+            const x = 800 + centerOffset * cardSpacing;
 
-            const y = 778;
+            const maxDrop = 35;
+            const distanceFromCenter = Math.abs(centerOffset);
 
-            // Dibujar la carta en el origen para facilitar su escalado.
+            const y = 798 + distanceFromCenter * (
+                maxDrop / Math.max(1, (totalCards - 1) / 1.3)
+            );
+
+            const rotation = Phaser.Math.DegToRad(
+                centerOffset * (maxRotation / Math.max(1, (totalCards - 1) / 2))
+            );
+
             const card = this.drawCreatureCard(creature, 0, 0);
 
-            // Reducir la carta completa y colocarla en la mano.
-            card.setScale(cardScale);
-            card.setPosition(x, y);
+            card
+                .setScale(cardScale)
+                .setPosition(x, y)
+                .setRotation(rotation);
+
+            // Posición original para regresar la carta.
+            card.home = { x, y, rotation, scale: cardScale };
+            card.handIndex = index;
+
+            card.source = "hand";
+
+            card.creature = creature;
+
+            this.makeHandCardInteractive(card, canPlay);
 
             this.handContainer.add(card);
         });
@@ -1722,6 +1876,371 @@ export class GameScene extends Phaser.Scene {
     }
 
     // --------------------------------------------------
+    // INTERACCIÓN CON LA MANO DEL JUGADOR 1
+    // --------------------------------------------------
+
+    makeHandCardInteractive(card, canPlay) {
+
+        // Área de clic del tamaño completo de la carta.
+        card.setSize(215, 300);
+        card.setInteractive({
+            useHandCursor: canPlay,
+            draggable: canPlay
+        });
+
+        // Al pasar el mouse, levantar la carta para verla mejor.
+        card.on("pointerover", () => {
+            if (this.draggedCard) {
+                return;
+            }
+            this.raiseHandCard(card);
+        });
+
+        card.on("pointerout", () => {
+            if (this.draggedCard === card) {
+                return;
+            }
+            this.resetHandCard(card);
+        });
+
+        // Clic derecho: ampliar la carta (también fuera de tu turno).
+        card.on("pointerdown", (pointer) => {
+
+            if (pointer.rightButtonDown()) {
+                card.ignoreDrag = true;
+                this.showCardPreview(card.creature, "creature");
+                return;
+            }
+
+            card.ignoreDrag = false;
+            card.wasDragged = false;
+        });
+
+        if (!canPlay) {
+            return;
+        }
+
+        card.on("pointerup", (pointer) => {
+            if (pointer.rightButtonReleased() || card.wasDragged) {
+                return;
+            }
+            this.toggleHandCardSelection(card);
+        });
+
+        card.on("dragstart", () => {
+
+            if (card.ignoreDrag) {
+                return;
+            }
+
+            card.wasDragged = true;
+            this.draggedCard = card;
+
+            this.clearHandSelection();
+
+            this.tweens.killTweensOf(card);
+            card.parentContainer?.bringToTop(card);
+
+            card.setRotation(0).setScale(0.45);
+
+            this.updateDropZoneHighlights(true);
+        });
+
+        card.on("drag", (pointer, dragX, dragY) => {
+            if (card.ignoreDrag) {
+                return;
+            }
+            card.setPosition(dragX, dragY);
+        });
+
+        card.on("dragend", (pointer) => {
+
+            if (card.ignoreDrag) {
+                card.ignoreDrag = false;
+                return;
+            }
+
+            this.draggedCard = null;
+            this.updateDropZoneHighlights(false);
+
+            const dropZone = this.getDropZoneAt(pointer.x, pointer.y);
+
+            if (!dropZone) {
+                this.resetHandCard(card);
+                return;
+            }
+
+                const played = this.tryPlayHandCard(card, dropZone);
+
+            if (!played) {
+                this.resetHandCard(card);
+            }
+        });
+    }
+
+    raiseHandCard(card) {
+
+        if (!card.active) {
+            return;
+        }
+
+        this.tweens.killTweensOf(card);
+        this.handContainer.bringToTop(card);
+
+        this.tweens.add({
+            targets: card,
+            x: card.home.x,
+            y: card.home.y - 30,
+            rotation: 0,
+            scale: card.home.scale * 1.1,
+            duration: 120
+        });
+    }
+
+    resetHandCard(card) {
+
+        if (!card.active) {
+            return;
+        }
+
+        // La carta seleccionada se queda levantada.
+        if (card === this.selectedHandCard) {
+            this.raiseHandCard(card);
+            return;
+        }
+
+        this.tweens.killTweensOf(card);
+        if (card.handIndex != null) {
+            card.parentContainer?.moveTo(card, card.handIndex);
+        }
+
+        this.tweens.add({
+            targets: card,
+            x: card.home.x,
+            y: card.home.y,
+            rotation: card.home.rotation,
+            scale: card.home.scale,
+            duration: 150
+        });
+    }
+
+    toggleHandCardSelection(card) {
+
+        if (this.selectedHandCard === card) {
+            this.clearHandSelection();
+            return;
+        }
+
+        const previous = this.selectedHandCard;
+        this.selectedHandCard = card;
+
+        if (previous) {
+            this.resetHandCard(previous);
+        }
+
+        this.raiseHandCard(card);
+        this.updateDropZoneHighlights(true);
+    }
+
+    clearHandSelection() {
+
+        const previous = this.selectedHandCard;
+        this.selectedHandCard = null;
+
+        if (previous) {
+            this.resetHandCard(previous);
+        }
+
+        this.updateDropZoneHighlights(false);
+    }
+
+    // --------------------------------------------------
+    // ZONAS DONDE SE PUEDEN COLOCAR CARTAS
+    // --------------------------------------------------
+
+    createDropZones() {
+
+        const zones = [
+            {
+                zone: "tamingSlot",
+                slotIndex: null,
+                x: 1150, y: 635,
+                width: 283, height: 130
+            },
+            {
+                zone: "productionZone",
+                slotIndex: null,
+                x: 800, y: 635,
+                width: 283, height: 130
+            },
+            ...[0, 1, 2].map(i => ({
+                zone: "battlefield",
+                slotIndex: i,
+                x: 650 + i * 150, y: 510,
+                width: 130, height: 95
+            }))
+        ];
+
+        this.dropZones = zones.map(dropZone => {
+
+            const rect = this.add.rectangle(
+                dropZone.x, dropZone.y,
+                dropZone.width, dropZone.height,
+                0x7CFC90, 0
+            ).setDepth(5).setInteractive();
+
+            // Solo reciben clics mientras hay una carta seleccionada.
+            rect.input.enabled = false;
+
+            rect.on("pointerdown", (pointer) => {
+                if (pointer.rightButtonDown() || !this.selectedHandCard) {
+                    return;
+                }
+                this.tryPlayHandCard(this.selectedHandCard, dropZone);
+            });
+
+            return { ...dropZone, rect };
+        });
+    }
+
+    isDropZoneAvailable(dropZone, card) {
+
+        if (!card) {
+            return false;
+        }
+
+        const pending = this.player1.tamingTarget;
+
+        // Espacio de Domesticación: cartas de la mano (si está libre)
+        // o la criatura pendiente que aún no está domesticada.
+        if (dropZone.zone === "tamingSlot") {
+            return card.source === "hand"
+                ? !pending
+                : !pending?.isTamed;
+        }
+
+        // El tablero solo acepta criaturas ya domesticadas.
+        if (card.source !== "taming" || !card.creature?.isTamed) {
+            return false;
+        }
+
+        if (dropZone.zone === "productionZone") {
+            return this.player1.productionZone.length < 3;
+        }
+
+        return !this.player1.battlefield[dropZone.slotIndex];
+    }
+
+    updateDropZoneHighlights(active) {
+
+        if (!this.dropZones) {
+            return;
+        }
+
+        const card = this.draggedCard ?? this.selectedHandCard;
+
+        for (const dropZone of this.dropZones) {
+
+            const enabled = active && this.isDropZoneAvailable(dropZone, card);
+
+            dropZone.rect.input.enabled = enabled;
+
+            if (enabled) {
+                dropZone.rect
+                    .setFillStyle(0x7CFC90, 0.12)
+                    .setStrokeStyle(2, 0x7CFC90);
+            } else {
+                dropZone.rect
+                    .setFillStyle(0x7CFC90, 0)
+                    .setStrokeStyle();
+            }
+        }
+    }
+
+    // Devuelve la zona bajo el puntero, esté disponible o no,
+    // para poder explicar al jugador por qué no se pudo colocar.
+    getDropZoneAt(x, y) {
+
+        return this.dropZones.find(dropZone =>
+            dropZone.rect.getBounds().contains(x, y)
+        ) ?? null;
+    }
+
+    tryPlayHandCard(card, dropZone) {
+
+        let result;
+
+        if (dropZone.zone === "tamingSlot") {
+
+            result = card.source === "hand"
+                ? startTaming(this.gameState, card.handIndex)
+                : continueTaming(this.gameState);
+
+        } else if (card.source === "taming") {
+
+            result = placeTamedCreature(
+                this.gameState,
+                dropZone.zone,
+                dropZone.slotIndex
+            );
+
+        } else {
+
+            result = {
+                success: false,
+                message: "Primero arrastra la criatura al Espacio de Domesticación."
+            };
+        }
+
+        if (!result.success) {
+            this.showFloatingMessage(result.message, "#ff7777");
+            return false;
+        }
+
+        // Verde: domesticada o colocada. Amarillo: proceso a medias.
+        const color = result.stage === "tamed" || result.placed
+            ? "#7CFC90"
+            : "#facc15";
+
+        this.showFloatingMessage(result.message, color);
+
+        // Redibujar en el siguiente fotograma para no destruir
+        // la carta mientras Phaser aún procesa su evento.
+        this.time.delayedCall(0, () => {
+            this.drawHand();
+            this.refreshBoardZones();
+            this.refreshResourcesPanels();
+        });
+
+        return true;
+    }
+
+    showFloatingMessage(text, color = "#ffffff") {
+
+        if (this.floatingMessage) {
+            this.floatingMessage.destroy();
+        }
+
+        const message = this.add.text(800, 700, text, {
+            fontSize: "16px",
+            color,
+            backgroundColor: "#171923",
+            padding: { x: 10, y: 6 }
+        }).setOrigin(0.5).setDepth(200);
+
+        this.floatingMessage = message;
+
+        this.tweens.add({
+            targets: message,
+            alpha: 0,
+            y: 680,
+            delay: 1200,
+            duration: 500,
+            onComplete: () => message.destroy()
+        });
+    }
+
+    // --------------------------------------------------
     // ELEMENTO VISUAL REUTILIZABLE
     // --------------------------------------------------
 
@@ -1740,6 +2259,205 @@ export class GameScene extends Phaser.Scene {
                 width: width - 20
             }
         }).setOrigin(0.5);
+    }
+
+    // --------------------------------------------------
+    // CONTROL DE TURNOS
+    // --------------------------------------------------
+
+    drawEndTurnButton() {
+
+        const x = 1450;
+        const y = 450;
+
+        const button = this.add.rectangle(
+            x, y,
+            140, 50,
+            0x343b4c
+        ).setStrokeStyle(2, 0x78839c)
+        .setInteractive({ useHandCursor: true });
+
+        const buttonText = this.add.text(
+            x, y,
+            "TERMINAR\nTURNO",
+            {
+                fontSize: "14px",
+                color: "#ffffff",
+                fontStyle: "bold",
+                align: "center"
+            }
+        ).setOrigin(0.5);
+
+        button.on("pointerover", () => button.setFillStyle(0x4a5368));
+        button.on("pointerout", () => button.setFillStyle(0x343b4c));
+
+        button.on("pointerdown", () => {
+            this.handleEndTurn();
+        });
+
+        this.endTurnButton = this.add.container(0, 0, [button, buttonText]);
+    }
+
+    drawTurnIndicator() {
+
+        this.turnIndicator = this.add.text(
+            800, 468,
+            "",
+            {
+                fontSize: "11px",
+                color: "#94a3b8",
+                align: "center"
+            }
+        ).setOrigin(0.5);
+
+        this.updateTurnIndicator();
+    }
+
+    updateTurnIndicator() {
+
+        const playerName = this.gameState.currentPlayer === this.player1
+            ? "Jugador 1"
+            : "Jugador 2";
+
+        this.turnIndicator.setText(
+            `Turno ${this.gameState.turnNumber} — ${playerName}`
+        );
+    }
+
+    handleEndTurn() {
+
+        // Cerrar ventanas que dependen del jugador activo.
+        if (this.toolReplacementPopup) {
+            this.toolReplacementPopup.destroy();
+            this.toolReplacementPopup = null;
+        }
+
+        if (this.craftingPopup) {
+            this.craftingPopup.destroy();
+            this.craftingPopup = null;
+            this.craftingFeedback = null;
+        }
+
+        const { combatResult } = endPlayerTurn(this.gameState);
+
+        if (combatResult) {
+            if (combatResult.success) {
+                console.log("Combate resuelto:", combatResult);
+            } else {
+                console.log("Sin combate:", combatResult.message);
+            }
+        }
+
+        this.refreshAfterTurn();
+    }
+
+    // --------------------------------------------------
+    // VISTA AMPLIADA DE CARTAS
+    // --------------------------------------------------
+
+    // Permite ampliar una carta del tablero con clic derecho.
+    enableCardPreview(cardContainer, cardData, cardType) {
+
+        cardContainer.setSize(215, 300);
+        cardContainer.setInteractive();
+
+        cardContainer.on("pointerdown", (pointer) => {
+            if (pointer.rightButtonDown()) {
+                this.showCardPreview(cardData, cardType);
+            }
+        });
+    }
+
+    showCardPreview(cardData, cardType) {
+
+        this.hideCardPreview();
+
+        // Por encima de todo, incluidos los menús.
+        const preview = this.add.container(0, 0).setDepth(3000);
+        this.cardPreview = preview;
+
+        // Capa que cubre toda la pantalla y recibe el clic para cerrar.
+        const overlay = this.add.rectangle(
+            800, 450,
+            1600, 900,
+            0x000000,
+            0.7
+        ).setInteractive();
+
+        preview.add(overlay);
+
+        const card = cardType === "creature"
+            ? this.drawCreatureCard(cardData, 0, 0)
+            : this.drawItemCard(cardData, 0, 0);
+
+        card.setPosition(800, 440).setScale(2.5);
+
+        // Aumentar la resolución de los textos para que no se vean borrosos.
+        card.each(child => {
+            if (child instanceof Phaser.GameObjects.Text) {
+                child.setResolution(3);
+            }
+        });
+
+        preview.add(card);
+
+        const hint = this.add.text(
+            800, 880,
+            "Haz clic en cualquier parte para cerrar",
+            {
+                fontSize: "14px",
+                color: "#cbd5e1"
+            }
+        ).setOrigin(0.5);
+
+        preview.add(hint);
+
+        // Cerrar al soltar el clic. Así el clic que cierra la vista
+        // no llega a las cartas que están debajo.
+        let armed = false;
+
+        overlay.on("pointerdown", () => {
+            armed = true;
+        });
+
+        overlay.on("pointerup", () => {
+            if (armed) {
+                this.hideCardPreview();
+            }
+        });
+    }
+
+    hideCardPreview() {
+
+        if (this.cardPreview) {
+            this.cardPreview.destroy();
+            this.cardPreview = null;
+        }
+    }
+
+    // Redibujar todo lo que puede cambiar al pasar de turno.
+    refreshAfterTurn() {
+
+        // Recursos, cinturón, domesticación, producción y campo de batalla.
+        this.updateResourceDisplay();
+
+        // Manos (el nuevo jugador activo robó carta).
+        this.drawHand();
+        this.drawPlayer2Hand();
+
+        // Pilas de mazo y cementerio.
+        this.updateCardContainers();
+
+        for (const player of [this.player1, this.player2]) {
+            player.deckLabel?.setText(`MAZO\n${player.deck.length}`);
+            player.graveyardLabel?.setText(`CEMENTERIO\n${player.graveyard.length}`);
+        }
+
+        // Vida de los jugadores.
+        this.player1HealthText.setText(this.player1.health);
+        this.player2HealthText.setText(this.player2.health);
+
+        this.updateTurnIndicator();
     }
 
     drawDeckPanel(player, x, y, playerName) {
@@ -1775,6 +2493,7 @@ export class GameScene extends Phaser.Scene {
         ).setOrigin(0.5);
 
         label.setDepth(2);
+        player.deckLabel = label;
 
         panel.setInteractive({ useHandCursor: true });
         label.setInteractive({ useHandCursor: true });
@@ -1820,6 +2539,7 @@ export class GameScene extends Phaser.Scene {
         ).setOrigin(0.5);
 
         label.setDepth(2);
+        player.graveyardLabel = label;
 
         // Permitir abrir el Cementerio.
         panel.setInteractive({ useHandCursor: true });
@@ -1837,12 +2557,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     showCardCollectionPopup(player, playerName, collectionName) {
-        const cards = player[collectionName] ?? [];
-
-        const collectionLabel = collectionName === "deck"
-            ? "MAZO"
-            : "CEMENTERIO";
-        this.showCardCollectionPopup(player, playerName, "deck");
+        this.showDeckPopup(player, playerName, collectionName);
     }
 
     showGraveyardPopup(player) {
@@ -1853,7 +2568,16 @@ export class GameScene extends Phaser.Scene {
         this.showCardCollectionPopup(player, playerName, "graveyard");
     }
 
-    showDeckPopup(player, playerName) {
+    showDeckPopup(player, playerName, collectionName = "deck") {
+
+        // Obtener las cartas de la colección seleccionada.
+        const cards = player[collectionName] ?? [];
+
+        // Determinar el nombre de la colección.
+        const collectionLabel = collectionName === "deck"
+            ? "MAZO"
+            : "CEMENTERIO";
+
         // Cerrar la ventana anterior, si existe.
         if (this.deckPopup) {
             this.deckPopup.destroy();
@@ -1861,6 +2585,7 @@ export class GameScene extends Phaser.Scene {
 
         const popup = this.add.container(0, 0);
         this.deckPopup = popup;
+        popup.setDepth(100);
 
         // Fondo de la ventana.
         const background = this.add.rectangle(

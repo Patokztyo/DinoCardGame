@@ -17,6 +17,7 @@ export function setCreature(
         diet: newDiet,
         production: newProduction,
         abilityText: newAbilityText,
+        firstTurn: 0,
     };
 
     return creature;
