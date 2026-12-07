@@ -78,10 +78,17 @@ export async function gameStart() {
 
 export function startTurn(player, shouldDrawCard = true) {
 
+    // Cartas robadas en este turno (para animarlas en la interfaz).
+    const drawn = [];
+
     // Robar una carta, excepto cuando se indique lo contrario.
     if (shouldDrawCard) {
         if (player.hand.length < 8) {
-            drawCard(player);
+            const card = drawCard(player);
+
+            if (card) {
+                drawn.push(card);
+            }
         }
     }
 
@@ -89,10 +96,15 @@ export function startTurn(player, shouldDrawCard = true) {
     const extraDraws = player.extraDraws ?? 0;
 
     for (let i = 0; i < extraDraws; i++) {
-        drawCard(player);
+        const card = drawCard(player);
+
+        if (card) {
+            drawn.push(card);
+        }
     }
 
     player.extraDraws = 0;
+    player.drawnThisTurn = drawn;
 
     // Registrar el turno del jugador.
     player.turn++;
@@ -595,8 +607,44 @@ export function placeFirstCreature(gameState, handIndex, zone, slotIndex = null)
     };
 }
 
+// Si un jugador no tiene criaturas en el Campo de Batalla pero sí en la
+// Zona de Producción, estas pasan al Campo de Batalla antes del combate.
+function promoteProductionToBattlefield(gameState) {
+
+    const movedCreatures = [];
+
+    for (const player of gameState.players) {
+
+        if (player.battlefield.some(Boolean)) {
+            continue;
+        }
+
+        if (player.productionZone.length === 0) {
+            continue;
+        }
+
+        // La Zona de Producción tiene capacidad 3, igual que el Campo de Batalla.
+        const promoted = player.productionZone.splice(0, BATTLEFIELD_SLOTS);
+
+        promoted.forEach((creature, slot) => {
+            player.battlefield[slot] = creature;
+
+            movedCreatures.push({
+                playerId: player.id,
+                creature,
+                slot
+            });
+        });
+    }
+
+    return movedCreatures;
+}
+
 // Resolver los enfrentamientos del Campo de Batalla.
 export function resolveBattlefieldCombat(gameState) {
+
+    // Regla de desbloqueo: antes del cálculo, pasar Producción -> Batalla.
+    const movedCreatures = promoteProductionToBattlefield(gameState);
 
     // Contraataques de las criaturas de la Zona de Producción.
     const counterattacks = [];
@@ -837,6 +885,7 @@ export function resolveBattlefieldCombat(gameState) {
     return {
         success: true,
         attacks,
+        movedCreatures,
         counterattacks,
         retaliations,
         brokenTools,

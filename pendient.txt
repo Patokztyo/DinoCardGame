@@ -1,2 +1,2 @@
--Establecer que cuando un jugador llega a 0 de salud el otro gana la partida.
 -Hacer que la partida funcione en ambas direcciones de los jugadores (Local y Online).
+-Funcionamiento de habilidades.

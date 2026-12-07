@@ -3,6 +3,18 @@ import { RESOURCE_LIMITS, hasEnoughResources } from "../resources.js";
 import { gameStart, craftPlayerItem, endPlayerTurn, startTaming, continueTaming, placeTamedCreature, placeFirstCreature, calculatePlayerDamage } from "../setupGame.js";
 import { getDietFoodText, getFeedingCost, getToolAmmo } from "../taming.js";
 
+// Recursos que produce una carta, en el orden de creature.production.
+const PRODUCTION_RESOURCES = [
+    ["wood", "Madera"],
+    ["stone", "Piedra"],
+    ["hide", "Piel"],
+    ["metal", "Metal"],
+    ["polymer", "Polímero"],
+    ["berry", "Bayas"],
+    ["meat", "Carne"],
+    ["egg", "Huevo"]
+];
+
 export class GameScene extends Phaser.Scene {
 
     constructor() {
@@ -44,13 +56,21 @@ export class GameScene extends Phaser.Scene {
         this.load.image("Salud", "/assets/attributes/Health.png");
         this.load.image("Ataque", "/assets/attributes/Damage.png");
         this.load.image("Dormir", "/assets/attributes/Torpor.png");
-        this.load.image("Fondo Herbívoro", "/assets/backgrounds/Rainforest.jpg");
+        this.load.image("Jungla", "/assets/backgrounds/Rainforest.jpg");
         this.load.image("Fondo Carnívoro", "/assets/backgrounds/Plains.png");
-        this.load.image("Fondo Omnívoro", "/assets/backgrounds/Meadow.jpg");
+        this.load.image("Pradera", "/assets/backgrounds/Meadow.jpg");
         this.load.image("Fondo Ovívoro", "/assets/backgrounds/Mountain.jpg");
         this.load.image("Fondo Herramienta", "/assets/backgrounds/WoodTable.jpg");
         this.load.image("Fondo Doma", "/assets/backgrounds/Experimental.jpg");
         this.load.image("Fondo Consumible", "/assets/backgrounds/Kitchen.jpg");
+        this.load.image("Tundra", "/assets/backgrounds/Tundra.jpg");
+        this.load.image("Océano", "/assets/backgrounds/Océano.jpg");
+        this.load.image("Pantano", "/assets/backgrounds/Pantano.jpg");
+        this.load.image("Glaciar", "/assets/backgrounds/Glaciar.jpeg");
+        this.load.image("Playa", "/assets/backgrounds/Playa.jpg");
+        this.load.image("Río", "/assets/backgrounds/Río.jpg");
+        this.load.image("Montaña", "/assets/backgrounds/Montaña.jpg");
+        this.load.image("Desierto", "/assets/backgrounds/Desierto.jpg");
         this.load.image("Desconocido", "/assets/misc/Question.png");
         this.load.image("Fabricación", "/assets/misc/Crafting.png");
         this.load.image("Reverso Carta", "/assets/misc/ReverseCard.png");
@@ -202,20 +222,10 @@ export class GameScene extends Phaser.Scene {
             }
         ).setOrigin(0.5);
 
-        // Fondo de la ilustración según la dieta de la criatura.
-        const dietBackgrounds = {
-            0: "Fondo Herbívoro",
-            1: "Fondo Carnívoro",
-            2: "Fondo Omnívoro",
-            3: "Fondo Ovívoro"
-        };
-
-        const backgroundKey = dietBackgrounds[creature.diet];
-
         // Crear la imagen en el mismo lugar que tenía artBackground.
         const artImage = this.add.image(
             x, y - 55,
-            backgroundKey
+            creature.habitat
         );
 
         // Mantener la proporción y hacer que quepa dentro de 190 x 102.
@@ -769,6 +779,12 @@ export class GameScene extends Phaser.Scene {
 
             // Las cartas del Jugador 2 se muestran reveladas,
             // pero giradas 180 grados.
+
+            if (cardType === "creature") {
+                cardContainer.creatureRef = card;
+            } else {
+                cardContainer.itemRef = card;
+            }
 
             this.enableCardPreview(cardContainer, card, cardType);
 
@@ -1629,6 +1645,8 @@ export class GameScene extends Phaser.Scene {
                     .setScale(0.28)
                     .setPosition(x, y);
 
+                card.creatureRef = creature;
+
                 this.enableCardPreview(card, creature, "creature");
                 // Girar las cartas del Jugador 2.
                 if (player === this.player2) {
@@ -2100,7 +2118,7 @@ export class GameScene extends Phaser.Scene {
         this.drawHand();
         this.drawTurnIndicator();
 
-        this.add.text(800, 450, "CAMPO DE BATALLA", {
+        this.add.text(450, 450, "CAMPO DE BATALLA", {
             fontSize: "12px",
             color: "#cbd5e1",
             fontStyle: "bold"
@@ -2153,7 +2171,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     // Pantalla para pasar el dispositivo sin revelar la mano.
-    showTurnCurtain() {
+    showTurnCurtain(onClose = null) {
 
         const curtain = this.add.container(0, 0).setDepth(4000);
 
@@ -2195,8 +2213,94 @@ export class GameScene extends Phaser.Scene {
         background.on("pointerup", () => {
             if (armed) {
                 curtain.destroy();
+                onClose?.();
             }
         });
+    }
+
+    // --------------------------------------------------
+    // ANIMACIÓN DE ROBO DE CARTAS
+    // --------------------------------------------------
+
+    async playDrawAnimation() {
+
+        const player = this.player1;
+        const drawn = player.drawnThisTurn ?? [];
+
+        // Evitar repetir la animación si el tablero se redibuja.
+        player.drawnThisTurn = [];
+
+        if (drawn.length === 0 || !this.handContainer) {
+            return;
+        }
+
+        // Las cartas robadas son las últimas de la mano.
+        const firstIndex = player.hand.length - drawn.length;
+
+        const cards = this.handContainer.list
+            .filter(card => card.handIndex >= firstIndex)
+            .sort((a, b) => a.handIndex - b.handIndex);
+
+        if (cards.length === 0) {
+            return;
+        }
+
+        // wait() se salta si una animación anterior se omitió con clic.
+        this.skipCombat = false;
+
+        // Bloquea la mano mientras las cartas viajan.
+        const blocker = this.add.rectangle(
+            800, 450, 1600, 900, 0x000000, 0.001
+        ).setDepth(2000).setInteractive();
+
+        const deck = { x: 80, y: 570 };
+
+        cards.forEach(card => card.setVisible(false));
+
+        // El contador del mazo baja conforme sale cada carta.
+        let remaining = player.deck.length + cards.length;
+        player.deckLabel?.setText(`MAZO\n${remaining}`);
+
+        await Promise.all(cards.map(async (card, index) => {
+
+            await this.wait(index * 220);
+
+            remaining--;
+            player.deckLabel?.setText(`MAZO\n${remaining}`);
+
+            const back = this.add.image(deck.x, deck.y, "Reverso Carta")
+                .setDisplaySize(86, 120)
+                .setDepth(2100);
+
+            // 1. Viaja del Mazo a su lugar en la Mano.
+            await this.tweenAsync({
+                targets: back,
+                x: card.home.x,
+                y: card.home.y,
+                rotation: card.home.rotation,
+                displayWidth: 215 * card.home.scale,
+                displayHeight: 300 * card.home.scale,
+                duration: 550,
+                ease: "Cubic.easeOut"
+            });
+
+            // 2. Se voltea para mostrar la carta.
+            await this.tweenAsync({ targets: back, scaleX: 0, duration: 120 });
+            back.destroy();
+
+            const fullScale = card.home.scale;
+
+            card.scaleX = 0;
+            card.setVisible(true);
+
+            await this.tweenAsync({
+                targets: card,
+                scaleX: fullScale,
+                duration: 120
+            });
+        }));
+
+        blocker.destroy();
     }
 
     // --------------------------------------------------
@@ -2624,7 +2728,7 @@ export class GameScene extends Phaser.Scene {
     drawTurnIndicator() {
 
         this.turnIndicator = this.add.text(
-            800, 468,
+            450, 468,
             "",
             {
                 fontSize: "11px",
@@ -2648,6 +2752,10 @@ export class GameScene extends Phaser.Scene {
 
     handleEndTurn() {
 
+        if (this.combatAnimating || this.gameState.gameOver) {
+            return;
+        }
+
         // Cerrar ventanas que dependen del jugador activo.
         if (this.toolReplacementPopup) {
             this.toolReplacementPopup.destroy();
@@ -2660,35 +2768,835 @@ export class GameScene extends Phaser.Scene {
             this.craftingFeedback = null;
         }
 
-        if (this.gameState.gameOver) {
+        // Esconder la mano del jugador que termina su turno.
+        this.clearHandSelection();
+        this.hideCardPreview();
+        this.handContainer?.setVisible(false);
+
+        // Guardar el estado visual del tablero ANTES de resolver la ronda.
+        const snapshot = this.captureCombatSnapshot();
+
+        const { combatResult, roundEnded, gameOver, winner } = endPlayerTurn(this.gameState);
+
+        const finish = () => {
+            this.combatAnimating = false;
+            this.buildBoard();
+
+            if (gameOver) {
+                this.showVictoryScreen(winner);
+                return;
+            }
+
+            this.showTurnCurtain(() => this.playDrawAnimation());
+        };
+
+        const hasProduction = roundEnded && snapshot.producers.length > 0;
+        const hasCombat = combatResult?.success === true;
+
+        if (combatResult) {
+            console.log(
+                hasCombat ? "Combate resuelto:" : "Sin combate:",
+                hasCombat ? combatResult : combatResult.message
+            );
+        }
+
+        if (hasProduction || hasCombat) {
+
+            this.beginAnimationLayer();
+
+            (async () => {
+                if (hasProduction) {
+                    await this.playProductionAnimation(snapshot);
+                }
+
+                if (hasCombat) {
+                    await this.playPromotionAnimation(combatResult, snapshot);
+                    await this.playCombatAnimation(combatResult, snapshot);
+                }
+            })()
+                .catch(error => console.error("Error en la animación:", error))
+                .finally(finish);
+
             return;
         }
 
-        const { combatResult, gameOver, winner } = endPlayerTurn(this.gameState);
+        finish();
+    }
 
-        if (combatResult) {
-            if (combatResult.success) {
-                console.log("Combate resuelto:", combatResult);
-            } else {
-                console.log("Sin combate:", combatResult.message);
+    // --------------------------------------------------
+    // ANIMACIÓN DE COMBATE
+    // --------------------------------------------------
+
+    wait(ms) {
+
+        if (this.skipCombat) {
+            return Promise.resolve();
+        }
+
+        return new Promise(resolve => this.time.delayedCall(ms, resolve));
+    }
+
+    tweenAsync(config) {
+
+        return new Promise(resolve => {
+            this.tweens.add({ ...config, onComplete: () => resolve() });
+        });
+    }
+
+    // Guardar la posición de cada carta y los valores previos al combate.
+    captureCombatSnapshot() {
+
+        const players = [this.player1, this.player2];
+        const cards = new Map();
+        const base = new Map();
+        const producers = [];
+
+        for (const player of players) {
+            for (const key of ["battlefieldVisual", "productionZoneVisual", "toolbeltVisual"]) {
+                for (const child of player[key]?.list ?? []) {
+
+                    const data = child.creatureRef ?? child.itemRef;
+
+                    if (!data) {
+                        continue;
+                    }
+
+                    // Solo las criaturas participan en el combate.
+                    if (child.creatureRef) {
+                        cards.set(child.creatureRef, child);
+                        base.set(child.creatureRef, {
+                            x: child.x,
+                            y: child.y,
+                            scale: child.scaleX
+                        });
+                    }
+
+                    const resources = this.getCardProduction(data);
+
+                    if (resources.length > 0) {
+                        producers.push({
+                            x: child.x,
+                            y: child.y,
+                            resources
+                        });
+                    }
+                }
             }
         }
 
-        this.buildBoard();
+        return {
+            cards,
+            base,
+            producers,
+            playerHealth: new Map(players.map(p => [p, p.health])),
+            graveyard: new Map(players.map(p => [p, p.graveyard.length]))
+        };
+    }
 
-        if (gameOver) {
-            this.showVictoryScreen(winner);
+    // Recursos que produce una carta (criatura: arreglo; herramienta: objeto).
+    getCardProduction(data) {
+
+        return PRODUCTION_RESOURCES
+            .map(([key, image], index) => ({
+                image,
+                amount: Number(
+                    Array.isArray(data.production)
+                        ? data.production[index]
+                        : data.production?.[key]
+                ) || 0
+            }))
+            .filter(resource => resource.amount > 0);
+    }
+
+    // Posición en pantalla de una criatura o de la salud de un jugador.
+    getCombatPosition(endpoint, snapshot) {
+
+        if (endpoint.player) {
+            const hud = endpoint.player === this.player1
+                ? this.player1HealthText
+                : this.player2HealthText;
+
+            return { x: hud.x + 8, y: hud.y + 9 };
+        }
+
+        const base = snapshot.base.get(endpoint.creature);
+
+        return base
+            ? { x: base.x, y: base.y }
+            : { x: 800, y: 450 };
+    }
+
+    // Convertir el resultado del combate en enfrentamientos que se
+    // reproducen uno por uno. Los golpes recíprocos se unen en uno solo.
+    buildCombatEvents(result) {
+
+        const byId = id => this.gameState.players.find(p => p.id === id);
+        const { attacks, counterattacks = [], retaliations = [] } = result;
+
+        const used = new Set();
+        const events = [];
+
+        const attackHit = attack => ({
+            from: { creature: attack.attacker },
+            to: attack.targetType === "player"
+                ? { player: attack.target }
+                : { creature: attack.target },
+            damage: attack.damage,
+            owner: byId(attack.attackerPlayer),
+            isAttack: true
+        });
+
+        attacks.forEach((attack, index) => {
+
+            if (used.has(index)) {
+                return;
+            }
+
+            used.add(index);
+
+            const hits = [attackHit(attack)];
+
+            // La criatura de Producción devuelve el golpe.
+            if (attack.targetType === "productionZone") {
+
+                const counter = counterattacks.find(c =>
+                    c.defender === attack.target &&
+                    c.target === attack.attacker
+                );
+
+                if (counter) {
+                    hits.push({
+                        from: { creature: counter.defender },
+                        to: { creature: counter.target },
+                        damage: counter.damage,
+                        owner: byId(counter.defenderPlayer)
+                    });
+                }
+            }
+
+            // El jugador responde con sus herramientas.
+            if (attack.targetType === "player") {
+
+                const retaliation = retaliations.find(r =>
+                    r.target === attack.attacker &&
+                    r.defenderPlayer === attack.target.id
+                );
+
+                if (retaliation) {
+                    hits.push({
+                        from: { player: attack.target },
+                        to: { creature: retaliation.target },
+                        damage: retaliation.damage,
+                        owner: attack.target
+                    });
+                }
+            }
+
+            // Dos criaturas del Campo de Batalla que se atacan entre sí.
+            if (attack.targetType === "battlefield") {
+
+                const reverse = attacks.findIndex((other, k) =>
+                    !used.has(k) &&
+                    other.attacker === attack.target &&
+                    other.target === attack.attacker
+                );
+
+                if (reverse !== -1) {
+                    used.add(reverse);
+                    hits.push(attackHit(attacks[reverse]));
+                }
+            }
+
+            events.push({ hits });
+        });
+
+        return events;
+    }
+
+    // Línea de luz que se extiende de una carta a su objetivo.
+    createCombatLine(from, to, color, side) {
+
+        const graphics = this.add.graphics().setDepth(2500);
+
+        // Pequeño desplazamiento para que dos líneas entre las mismas
+        // cartas no se encimen.
+        const dx = to.x - from.x;
+        const dy = to.y - from.y;
+        const length = Math.hypot(dx, dy) || 1;
+        const offsetX = (-dy / length) * 6 * side;
+        const offsetY = (dx / length) * 6 * side;
+
+        const start = { x: from.x + offsetX, y: from.y + offsetY };
+        const end = { x: to.x + offsetX, y: to.y + offsetY };
+
+        return {
+            graphics,
+            render: (progress) => {
+
+                const x = start.x + (end.x - start.x) * progress;
+                const y = start.y + (end.y - start.y) * progress;
+
+                graphics.clear();
+
+                graphics.lineStyle(12, color, 0.15);
+                graphics.lineBetween(start.x, start.y, x, y);
+
+                graphics.lineStyle(5, color, 0.4);
+                graphics.lineBetween(start.x, start.y, x, y);
+
+                graphics.lineStyle(2, 0xffffff, 0.95);
+                graphics.lineBetween(start.x, start.y, x, y);
+
+                graphics.fillStyle(0xffffff, 1);
+                graphics.fillCircle(x, y, 4);
+            }
+        };
+    }
+
+    // Las criaturas de Producción se deslizan al Campo de Batalla.
+    async playPromotionAnimation(result, snapshot) {
+
+        const moved = result.movedCreatures ?? [];
+
+        if (moved.length === 0) {
             return;
         }
 
-        this.showTurnCurtain();
+        await this.showBanner("¡REFUERZOS!");
+
+        const movements = moved.map(({ playerId, creature, slot }) => {
+
+            const card = snapshot.cards.get(creature);
+            const base = snapshot.base.get(creature);
+
+            if (!card || !base) {
+                return Promise.resolve();
+            }
+
+            const owner = this.gameState.players.find(p => p.id === playerId);
+
+            // La fila del rival se dibuja en espejo.
+            const displaySlot = owner === this.player2 ? 2 - slot : slot;
+
+            const target = {
+                x: 650 + displaySlot * 150,
+                y: owner === this.player1 ? 510 : 390
+            };
+
+            card.parentContainer?.bringToTop(card);
+
+            // El combate parte desde la nueva posición.
+            snapshot.base.set(creature, { ...base, x: target.x, y: target.y });
+
+            return this.tweenAsync({
+                targets: card,
+                x: target.x,
+                y: target.y,
+                duration: this.skipCombat ? 0 : 600,
+                ease: "Cubic.easeInOut"
+            });
+        });
+
+        await Promise.all(movements);
+        await this.wait(300);
     }
 
+    async playCombatAnimation(result, snapshot) {
+
+        await this.showBanner("¡COMBATE!");
+
+        const events = this.buildCombatEvents(result);
+
+        // 1. Todas las líneas de luz apuntan a su objetivo.
+        const lines = [];
+
+        for (const event of events) {
+            for (const hit of event.hits) {
+
+                if (!hit.isAttack) {
+                    continue;
+                }
+
+                const isBottom = hit.owner === this.player1;
+
+                hit.line = this.createCombatLine(
+                    this.getCombatPosition(hit.from, snapshot),
+                    this.getCombatPosition(hit.to, snapshot),
+                    isBottom ? 0x5ee6ff : 0xffb347,
+                    isBottom ? 1 : -1
+                );
+
+                lines.push(hit.line);
+            }
+        }
+
+        const progress = { value: 0 };
+
+        await this.tweenAsync({
+            targets: progress,
+            value: 1,
+            duration: 600,
+            onUpdate: () => lines.forEach(line => line.render(progress.value))
+        });
+
+        await this.wait(300);
+
+        // Cada criatura se retira tras su último enfrentamiento.
+        const lastEvent = new Map();
+
+        events.forEach((event, index) => {
+            for (const hit of event.hits) {
+                for (const endpoint of [hit.from, hit.to]) {
+                    if (endpoint.creature) {
+                        lastEvent.set(endpoint.creature, index);
+                    }
+                }
+            }
+        });
+
+        const defeated = result.defeatedCreatures ?? [];
+        const killed = new Set();
+        const graveyardCount = new Map(snapshot.graveyard);
+        const healthShown = new Map(snapshot.playerHealth);
+
+        // 2. Los enfrentamientos, uno por uno.
+        for (let i = 0; i < events.length; i++) {
+
+            if (this.skipCombat) {
+                break;
+            }
+
+            const event = events[i];
+
+            // Resaltar solo las líneas del enfrentamiento actual.
+            for (const other of events) {
+                for (const hit of other.hits) {
+                    hit.line?.graphics.setAlpha(other === event ? 1 : 0.25);
+                }
+            }
+
+            await this.playCombatEvent(event, snapshot, healthShown);
+
+            // Apagar sus líneas.
+            for (const hit of event.hits) {
+                if (hit.line) {
+                    const graphics = hit.line.graphics;
+                    this.tweens.add({
+                        targets: graphics,
+                        alpha: 0,
+                        duration: 200,
+                        onComplete: () => graphics.destroy()
+                    });
+                }
+            }
+
+            // Cartas derrotadas en este enfrentamiento.
+            const dying = defeated.filter(d =>
+                !killed.has(d.creature) &&
+                lastEvent.get(d.creature) === i
+            );
+
+            dying.forEach(d => killed.add(d.creature));
+
+            await Promise.all(
+                dying.map(d => this.playDefeat(d, snapshot, graveyardCount))
+            );
+        }
+
+        if (!this.skipCombat) {
+            await this.wait(300);
+        }
+
+        // Los objetos de la animación se destruyen al redibujar el tablero.
+    }
+
+    async playCombatEvent(event, snapshot, healthShown) {
+
+        // 1. Embestida hacia el objetivo.
+        const lunged = [];
+        const lunges = [];
+
+        for (const hit of event.hits) {
+
+            if (!hit.from.creature) {
+                continue;
+            }
+
+            const card = snapshot.cards.get(hit.from.creature);
+            const base = snapshot.base.get(hit.from.creature);
+
+            if (!card || !base) {
+                continue;
+            }
+
+            const target = this.getCombatPosition(hit.to, snapshot);
+            const dx = target.x - base.x;
+            const dy = target.y - base.y;
+            const distance = Math.hypot(dx, dy) || 1;
+            const move = Math.min(distance * 0.4, 90);
+
+            card.parentContainer?.bringToTop(card);
+            lunged.push({ card, base });
+
+            lunges.push(this.tweenAsync({
+                targets: card,
+                x: base.x + (dx / distance) * move,
+                y: base.y + (dy / distance) * move,
+                scale: base.scale * 1.15,
+                duration: 170,
+                ease: "Quad.easeIn"
+            }));
+        }
+
+        await Promise.all(lunges);
+
+        // 2. Impacto: chispa, daño, sacudida y destello.
+        const impacts = [];
+
+        for (const hit of event.hits) {
+
+            const position = this.getCombatPosition(hit.to, snapshot);
+
+            this.spawnImpactSpark(position.x, position.y);
+            this.showFloatingDamage(position.x, position.y - 30, hit.damage);
+
+            // Contraataques y respuestas: línea breve de luz.
+            if (!hit.isAttack) {
+                this.flashCombatLine(
+                    this.getCombatPosition(hit.from, snapshot),
+                    position,
+                    hit.owner === this.player1 ? 0x5ee6ff : 0xffb347
+                );
+            }
+
+            // El jugador que responde también "reacciona".
+            if (hit.from.player) {
+                const hud = hit.from.player === this.player1
+                    ? this.player1HealthText
+                    : this.player2HealthText;
+
+                impacts.push(this.tweenAsync({
+                    targets: hud,
+                    scale: 1.5,
+                    duration: 120,
+                    yoyo: true
+                }));
+            }
+
+            if (hit.to.creature) {
+
+                const card = snapshot.cards.get(hit.to.creature);
+
+                if (card) {
+                    this.flashRed(card.x, card.y, 62, 86);
+                    impacts.push(this.shakeObject(card));
+                }
+
+            } else {
+
+                const player = hit.to.player;
+
+                const hud = player === this.player1
+                    ? this.player1HealthText
+                    : this.player2HealthText;
+
+                const shown = Math.max(
+                    0,
+                    (healthShown.get(player) ?? player.health) - hit.damage
+                );
+
+                healthShown.set(player, shown);
+                hud.setText(shown);
+
+                this.flashRed(position.x, position.y, 70, 40);
+                impacts.push(this.shakeObject(hud));
+            }
+        }
+
+        await Promise.all(impacts);
+
+        // 3. Las cartas regresan a su lugar.
+        await Promise.all(lunged.map(({ card, base }) =>
+            this.tweenAsync({
+                targets: card,
+                x: base.x,
+                y: base.y,
+                scale: base.scale,
+                duration: 170,
+                ease: "Quad.easeOut"
+            })
+        ));
+
+        await this.wait(120);
+    }
+
+    // La carta se voltea, muestra el reverso y viaja al cementerio.
+    async playDefeat(defeat, snapshot, graveyardCount) {
+
+        const card = snapshot.cards.get(defeat.creature);
+        const base = snapshot.base.get(defeat.creature);
+
+        if (!card || !base) {
+            return;
+        }
+
+        const owner = this.gameState.players.find(p => p.id === defeat.playerId);
+
+        // 1. Voltear la carta.
+        await this.tweenAsync({ targets: card, scaleX: 0, duration: 160 });
+        card.setVisible(false);
+
+        // 2. Mostrar el reverso.
+        const back = this.add.image(base.x, base.y, "Reverso Carta")
+            .setDepth(2570)
+            .setRotation(card.rotation)
+            .setDisplaySize(215 * base.scale, 300 * base.scale);
+
+        const fullScaleX = back.scaleX;
+        back.scaleX = 0;
+
+        await this.tweenAsync({ targets: back, scaleX: fullScaleX, duration: 160 });
+        await this.wait(350);
+
+        // 3. Viajar al cementerio de su dueño.
+        const graveyard = owner === this.player1
+            ? { x: 1520, y: 570 }
+            : { x: 80, y: 330 };
+
+        await this.tweenAsync({
+            targets: back,
+            x: graveyard.x,
+            y: graveyard.y,
+            scaleX: 78 / back.width,
+            scaleY: 112 / back.height,
+            duration: 600,
+            ease: "Cubic.easeInOut"
+        });
+
+        const count = (graveyardCount.get(owner) ?? 0) + 1;
+        graveyardCount.set(owner, count);
+        owner?.graveyardLabel?.setText(`CEMENTERIO\n${count}`);
+
+        await this.tweenAsync({ targets: back, alpha: 0, duration: 200 });
+        back.destroy();
+    }
+
+    // --- Efectos pequeños ---
+
+    shakeObject(object) {
+
+        return this.tweenAsync({
+            targets: object,
+            x: object.x + 6,
+            duration: 45,
+            yoyo: true,
+            repeat: 5
+        });
+    }
+
+    flashRed(x, y, width, height) {
+
+        const flash = this.add.rectangle(x, y, width, height, 0xff3b3b, 0.55)
+            .setDepth(2550);
+
+        this.tweens.add({
+            targets: flash,
+            alpha: 0,
+            duration: 380,
+            onComplete: () => flash.destroy()
+        });
+    }
+
+    spawnImpactSpark(x, y) {
+
+        const spark = this.add.circle(x, y, 8, 0xffffff, 0.9).setDepth(2550);
+
+        this.tweens.add({
+            targets: spark,
+            scale: 4,
+            alpha: 0,
+            duration: 300,
+            onComplete: () => spark.destroy()
+        });
+    }
+
+    showFloatingDamage(x, y, damage) {
+
+        const text = this.add.text(x, y, `-${damage}`, {
+            fontSize: "24px",
+            color: "#ff5555",
+            fontStyle: "bold",
+            stroke: "#000000",
+            strokeThickness: 5
+        }).setOrigin(0.5).setDepth(2560);
+
+        this.tweens.add({
+            targets: text,
+            y: y - 45,
+            alpha: 0,
+            duration: 850,
+            onComplete: () => text.destroy()
+        });
+    }
+
+    flashCombatLine(from, to, color) {
+
+        const line = this.createCombatLine(from, to, color, 1);
+        line.render(1);
+
+        this.tweens.add({
+            targets: line.graphics,
+            alpha: 0,
+            duration: 350,
+            onComplete: () => line.graphics.destroy()
+        });
+    }
+
+    // Capa que bloquea el tablero y permite omitir las animaciones.
+    beginAnimationLayer() {
+
+        this.combatAnimating = true;
+        this.skipCombat = false;
+
+        const blocker = this.add.rectangle(
+            800, 450,
+            1600, 900,
+            0x000000,
+            0.001
+        ).setDepth(2400).setInteractive();
+
+        blocker.on("pointerdown", () => {
+            this.skipCombat = true;
+        });
+
+        this.add.text(800, 880, "Haz clic para omitir", {
+            fontSize: "13px",
+            color: "#94a3b8"
+        }).setOrigin(0.5).setDepth(2600);
+
+        // Las zonas con cartas por encima del resto del tablero.
+        for (const player of [this.player1, this.player2]) {
+            player.battlefieldVisual?.setDepth(60);
+            player.productionZoneVisual?.setDepth(60);
+        }
+    }
+
+    async showBanner(text) {
+
+        if (this.skipCombat) {
+            return;
+        }
+
+        const banner = this.add.text(800, 450, text, {
+            fontSize: "44px",
+            color: "#ffffff",
+            fontStyle: "bold",
+            stroke: "#000000",
+            strokeThickness: 6
+        }).setOrigin(0.5).setDepth(2600).setAlpha(0);
+
+        await this.tweenAsync({ targets: banner, alpha: 1, duration: 250 });
+        await this.wait(350);
+        await this.tweenAsync({ targets: banner, alpha: 0, duration: 250 });
+
+        banner.destroy();
+    }
+
+    async playProductionAnimation(snapshot) {
+
+        if (snapshot.producers.length === 0) {
+            return;
+        }
+
+        await this.showBanner("PRODUCCIÓN");
+
+        for (const producer of snapshot.producers) {
+
+            if (this.skipCombat) {
+                break;
+            }
+
+            this.showProductionPopup(producer);
+            await this.wait(110);
+        }
+
+        // Los recursos ya están sumados: actualizar los paneles.
+        this.refreshResourcesPanels();
+
+        await this.wait(1100);
+    }
+
+    // Aviso flotante con el ícono y la cantidad de cada recurso.
+    showProductionPopup(producer) {
+
+        // Destello sobre la carta que produce.
+        const glow = this.add.rectangle(
+            producer.x, producer.y,
+            62, 86,
+            0x7CFC90,
+            0.45
+        ).setDepth(2550);
+
+        this.tweens.add({
+            targets: glow,
+            alpha: 0,
+            duration: 600,
+            onComplete: () => glow.destroy()
+        });
+
+        producer.resources.forEach((resource, index) => {
+
+            const startY = producer.y - 52 - index * 26;
+            const delay = index * 90;
+
+            const popup = this.add.container(producer.x, startY)
+                .setDepth(2560)
+                .setScale(0.6)
+                .setAlpha(0);
+
+            const background = this.add.rectangle(0, 0, 66, 24, 0x171923, 0.9)
+                .setStrokeStyle(1, 0x7CFC90);
+
+            const icon = this.add.image(-20, 0, resource.image)
+                .setDisplaySize(18, 18);
+
+            const amount = this.add.text(2, 0, `+${resource.amount}`, {
+                fontSize: "16px",
+                color: "#7CFC90",
+                fontStyle: "bold"
+            }).setOrigin(0, 0.5);
+
+            popup.add([background, icon, amount]);
+
+            // Aparece con un pequeño rebote...
+            this.tweens.add({
+                targets: popup,
+                scale: 1,
+                alpha: 1,
+                delay,
+                duration: 160,
+                ease: "Back.easeOut"
+            });
+
+            // ...y después sube y se desvanece.
+            this.tweens.add({
+                targets: popup,
+                y: { from: startY, to: startY - 38 },
+                alpha: { from: 1, to: 0 },
+                delay: 650 + delay,
+                duration: 700,
+                ease: "Sine.easeIn",
+                onComplete: () => popup.destroy()
+            });
+        });
+    }
+    
     // --------------------------------------------------
     // FIN DE LA PARTIDA
     // --------------------------------------------------
 
     showVictoryScreen(winner) {
+        this.handContainer?.setVisible(false);
 
         const screen = this.add.container(0, 0).setDepth(5000);
 
