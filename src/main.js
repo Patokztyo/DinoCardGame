@@ -1,5 +1,7 @@
 import Phaser from "phaser";
 import { GameScene } from "./game/scenes/gameScene";
+import { MenuScene } from "./game/scenes/menuScene";
+import { NameScene } from "./game/scenes/nameScene";
 
 const config = {
     type: Phaser.AUTO,
@@ -16,7 +18,7 @@ const config = {
         autoCenter: Phaser.Scale.CENTER_BOTH
     },
 
-    scene: [GameScene]
+    scene: [MenuScene, NameScene, GameScene]
 };
 
 const game = new Phaser.Game(config);

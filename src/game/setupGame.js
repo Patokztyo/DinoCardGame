@@ -1,5 +1,5 @@
 import { createPlayer } from "./player";
-import { generateDeck } from "./generateDeck";
+import { generateDeck, shuffle } from "./generateDeck";
 import { loadCreatures } from "../creatures/loadCreatures";
 import { loadCraftingData } from "../tools/loadCraftingData";
 import { setupInitialToolbelt } from "./setupToolbelt";
@@ -48,11 +48,9 @@ export async function gameStart() {
         setupInitialToolbelt(player, items);
     }
 
-    // 5. Robar las cinco cartas iniciales.
+    // 5. Robar la mano inicial (con al menos una criatura común).
     for (const player of players) {
-        for (let i = 0; i < 5; i++) {
-            drawCard(player);
-        }
+        drawOpeningHand(player);
     }
 
     // 6. Elegir aleatoriamente al jugador inicial.
@@ -62,9 +60,13 @@ export async function gameStart() {
         players: players,
         creatures: creatures,
         items: items,
+        firstPlayerIndex: firstPlayerIndex,
         currentPlayerIndex: firstPlayerIndex,
         currentPlayer: players[firstPlayerIndex],
-        turnNumber: 1
+        turnNumber: 1,
+        roundNumber: 0,
+        gameOver: false,
+        winner: null,
     };
 
     // El primer turno de la partida no roba carta.
@@ -78,19 +80,22 @@ export function startTurn(player, shouldDrawCard = true) {
 
     // Robar una carta, excepto cuando se indique lo contrario.
     if (shouldDrawCard) {
-        if(player.hand.length < 9) {
+        if (player.hand.length < 8) {
             drawCard(player);
         }
     }
 
-    // La producción siempre se entrega al comenzar el turno.
-    turnProduction(player);
+    // Robar una carta adicional por cada carta enviada al cementerio.
+    const extraDraws = player.extraDraws ?? 0;
+
+    for (let i = 0; i < extraDraws; i++) {
+        drawCard(player);
+    }
+
+    player.extraDraws = 0;
 
     // Registrar el turno del jugador.
     player.turn++;
-
-    // Reiniciar el indicador de ataque.
-    player.hasAttackedThisTurn = false;
 }
 
 
@@ -109,6 +114,38 @@ export function drawCard(player) {
     player.hand.push(card);
 
     return card;
+}
+
+const OPENING_HAND_SIZE = 5;
+
+// Robar la mano inicial. Si no contiene ninguna criatura común,
+// regresar la mano al mazo, barajar y volver a robar.
+function drawOpeningHand(player) {
+
+    const MAX_ATTEMPTS = 100;
+
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+
+        for (let i = 0; i < OPENING_HAND_SIZE; i++) {
+            drawCard(player);
+        }
+
+        if (player.hand.some(creature => creature.rarity === 0)) {
+            return;
+        }
+
+        // Sin cartas comunes: devolver la mano al mazo y barajar.
+        player.deck.push(...player.hand);
+        player.hand.length = 0;
+        shuffle(player.deck);
+    }
+
+    // Respaldo (no debería ocurrir con 18 comunes de 40).
+    console.warn(`No se encontró una mano con cartas comunes para el Jugador ${player.id}.`);
+
+    for (let i = 0; i < OPENING_HAND_SIZE; i++) {
+        drawCard(player);
+    }
 }
 
 // Recalcular la producción total del jugador.
@@ -169,19 +206,12 @@ export function calculateProduction(player) {
     return player.production;
 }
 
-//Calcula el daño que hace el jugador cuando este recibe daño
-export function calculatePlayerDamage(player) {
-    player.damage = 0;
-
-    for (const item of player.toolbelt) {
-        if(item.damage != null) {
-            player.damage += item.damage;
-        }
-    }
-
-    return player.damage;
+// Una herramienta es de producción si genera al menos un recurso.
+function producesResources(item) {
+    return Object.values(item.production ?? {}).some(
+        amount => Number(amount) > 0
+    );
 }
-
 
 // Entregar los recursos al comienzo del turno.
 export function turnProduction(player) {
@@ -202,10 +232,14 @@ export function turnProduction(player) {
         }
     }
 
-    // Reducir la durabilidad de las herramientas.
+    // Reducir la durabilidad de las herramientas de producción.
     for (let i = player.toolbelt.length - 1; i >= 0; i--) {
 
         const item = player.toolbelt[i];
+
+        if (!producesResources(item)) {
+            continue;
+        }
 
         if (item.remainingDurability == null) {
             continue;
@@ -270,7 +304,7 @@ export function creatureCardLost(player, zone, space) {
         [lostCreature] = targetZone.splice(space, 1);
     }
 
-    player.graveyard.push(lostCreature);
+    sendToGraveyard(player, lostCreature);
 
     return {
         success: true,
@@ -304,6 +338,36 @@ function findTargetSlot(zone, preferredSlot) {
     }
 
     return -1;
+}
+
+// Desgastar las herramientas del Cinturón que aportan daño y no producen.
+// Cada respuesta del jugador resta 1 de durabilidad a cada una.
+function wearDamageTools(player, times, brokenTools) {
+
+    for (let i = player.toolbelt.length - 1; i >= 0; i--) {
+
+        const item = player.toolbelt[i];
+
+        if ((Number(item.damage) || 0) <= 0) {
+            continue;
+        }
+
+        // Las herramientas de producción se desgastan por ronda.
+        if (producesResources(item)) {
+            continue;
+        }
+
+        if (item.remainingDurability == null) {
+            continue;
+        }
+
+        item.remainingDurability -= times;
+
+        if (item.remainingDurability <= 0) {
+            player.toolbelt.splice(i, 1);
+            brokenTools.push({ playerId: player.id, item });
+        }
+    }
 }
 
 // Comprobar que el destino de una criatura esté disponible.
@@ -457,32 +521,95 @@ export function placeTamedCreature(gameState, zone, slotIndex = null) {
         ? "al Campo de Batalla"
         : "a la Zona de Producción";
 
+    player.hasPlacedCreature = true;
+
     return {
         success: true,
         placed: true,
         creature,
         zone,
         slotIndex: placedSlot,
-        message: `${creature.name} entró ${zoneName}.`
+        message: `${creature.name} entró ${getZoneName(zone)}.`
+    };
+}
+
+function getZoneName(zone) {
+    return zone === "battlefield"
+        ? "al Campo de Batalla"
+        : "a la Zona de Producción";
+}
+
+// Colocar la primera criatura del jugador sin domesticarla.
+// Solo se permite con una criatura común.
+export function placeFirstCreature(gameState, handIndex, zone, slotIndex = null) {
+
+    const player = gameState.currentPlayer;
+
+    if (!player) {
+        return { success: false, message: "No hay un jugador activo." };
+    }
+
+    if (player.hasPlacedCreature) {
+        return {
+            success: false,
+            message: "Primero arrastra la criatura al Espacio de Domesticación."
+        };
+    }
+
+    if (
+        !Number.isInteger(handIndex) ||
+        handIndex < 0 ||
+        handIndex >= player.hand.length
+    ) {
+        return { success: false, message: "La carta seleccionada no es válida." };
+    }
+
+    const creature = player.hand[handIndex];
+
+    if (creature.rarity !== 0) {
+        return {
+            success: false,
+            message: "Tu primera criatura debe ser común para colocarse sin domesticar. Las demás deben pasar por el Espacio de Domesticación."
+        };
+    }
+
+    const destinationError = validateDestination(player, zone, slotIndex);
+
+    if (destinationError) {
+        return destinationError;
+    }
+
+    player.hand.splice(handIndex, 1);
+
+    const placedSlot = placeCreature(player, creature, zone, slotIndex);
+
+    player.hasPlacedCreature = true;
+
+    return {
+        success: true,
+        placed: true,
+        creature,
+        zone,
+        slotIndex: placedSlot,
+        message: `${creature.name} entró ${getZoneName(zone)} sin necesidad de domesticarse.`
     };
 }
 
 // Resolver los enfrentamientos del Campo de Batalla.
 export function resolveBattlefieldCombat(gameState) {
 
-    const activePlayer = gameState.currentPlayer;
+    // Contraataques de las criaturas de la Zona de Producción.
+    const counterattacks = [];
 
-    if (!activePlayer.battlefield.some(Boolean)) {
+    // Solo hay combate si alguno de los dos tiene criaturas en batalla.
+    const anyCreatures = gameState.players.some(
+        player => player.battlefield.some(Boolean)
+    );
+
+    if (!anyCreatures) {
         return {
             success: false,
-            message: "No tienes criaturas en el Campo de Batalla."
-        };
-    }
-
-    if (activePlayer.hasAttackedThisTurn) {
-        return {
-            success: false,
-            message: "El jugador ya ha atacado durante este turno."
+            message: "No hay criaturas en el Campo de Batalla."
         };
     }
 
@@ -496,6 +623,16 @@ export function resolveBattlefieldCombat(gameState) {
 
     // Daño directo acumulado que recibirá cada jugador.
     const playerDamage = new Map();
+
+    // Daño de respuesta de cada jugador, fijado al empezar el combate
+    // para que todos los golpes sean simultáneos.
+    const retaliationDamage = new Map(
+        gameState.players.map(player => [player, calculatePlayerDamage(player)])
+    );
+
+    // Cuántas veces responde cada jugador (para desgastar sus herramientas).
+    const retaliationCount = new Map();
+    const retaliations = [];
 
     // Ambas partes participan en el combate simultáneamente.
     const combatants = [
@@ -546,13 +683,36 @@ export function resolveBattlefieldCombat(gameState) {
                     target = defender.productionZone[targetSlot];
                     targetType = "productionZone";
 
+                    // La criatura en Producción se defiende:
+                    // devuelve el golpe con su propio ataque.
+                    const counterDamage = Math.max(
+                        0,
+                        Number(target.attack) || 0
+                    );
+
+                    if (counterDamage > 0) {
+
+                        creatureDamage.set(
+                            attackingCreature,
+                            (creatureDamage.get(attackingCreature) || 0) + counterDamage
+                        );
+
+                        counterattacks.push({
+                            defender: target,
+                            defenderPlayer: defender.id,
+                            target: attackingCreature,
+                            targetPlayer: attacker.id,
+                            damage: counterDamage
+                        });
+                    }
+
                 } else {
 
                     // 3. Si ambas zonas están vacías, atacar al jugador.
                     target = defender;
                     targetType = "player";
 
-                    damage = Math.ceil(attack * 0.10);
+                    damage = attack;
                 }
             }
 
@@ -573,6 +733,29 @@ export function resolveBattlefieldCombat(gameState) {
                     defender,
                     (playerDamage.get(defender) || 0) + damage
                 );
+
+                // El jugador herido devuelve el golpe a la criatura atacante.
+                const retaliation = retaliationDamage.get(defender) || 0;
+
+                if (damage > 0 && retaliation > 0) {
+
+                    creatureDamage.set(
+                        attackingCreature,
+                        (creatureDamage.get(attackingCreature) || 0) + retaliation
+                    );
+
+                    retaliationCount.set(
+                        defender,
+                        (retaliationCount.get(defender) || 0) + 1
+                    );
+
+                    retaliations.push({
+                        defenderPlayer: defender.id,
+                        target: attackingCreature,
+                        targetPlayer: attacker.id,
+                        damage: retaliation
+                    });
+                }
 
             } else {
 
@@ -595,6 +778,13 @@ export function resolveBattlefieldCombat(gameState) {
     for (const [player, damage] of playerDamage) {
 
         player.health -= damage;
+    }
+
+    // Desgastar las herramientas que respondieron al golpe.
+    const brokenTools = [];
+
+    for (const [player, times] of retaliationCount) {
+        wearDamageTools(player, times, brokenTools);
     }
 
     // Retirar criaturas derrotadas después de aplicar todo el daño.
@@ -632,7 +822,7 @@ export function resolveBattlefieldCombat(gameState) {
                     } else {
                         zone.cards.splice(i, 1);
                     }
-                    player.graveyard.push(creature);
+                    sendToGraveyard(player, creature);
 
                     defeatedCreatures.push({
                         playerId: player.id,
@@ -644,12 +834,12 @@ export function resolveBattlefieldCombat(gameState) {
         }
     }
 
-    // Consumir el ataque del jugador activo.
-    activePlayer.hasAttackedThisTurn = true;
-
     return {
         success: true,
         attacks,
+        counterattacks,
+        retaliations,
+        brokenTools,
         defeatedCreatures,
         playerDamage: Object.fromEntries(
             [...playerDamage].map(([player, damage]) => [
@@ -727,23 +917,91 @@ export function endTurn(gameState) {
     return gameState;
 }
 
-// Terminar el turno del jugador activo desde la interfaz.
-// El combate solo se resuelve a partir del segundo turno de la partida.
+// Comprobar si la partida terminó. Si ambos jugadores llegan a 0
+// en el mismo combate, la partida es un empate.
+function checkGameOver(gameState) {
+
+    const defeated = gameState.players.filter(player => player.health <= 0);
+
+    if (defeated.length === 0) {
+        return false;
+    }
+
+    gameState.gameOver = true;
+
+    gameState.winner = defeated.length === 1
+        ? gameState.players.find(player => player.health > 0)
+        : null; // Empate.
+
+    return true;
+}
+
+// Resolver todo lo que ocurre cuando ambos jugadores terminan un turno:
+// primero la producción (y el desgaste de herramientas) y después el combate.
+function resolveRoundEnd(gameState) {
+
+    const production = gameState.players.map(player => ({
+        playerId: player.id,
+        ...turnProduction(player)
+    }));
+
+    const combatResult = resolveBattlefieldCombat(gameState);
+
+    gameState.roundNumber++;
+
+    return {
+        production,
+        combatResult
+    };
+}
+
 export function endPlayerTurn(gameState) {
 
-    let combatResult = null;
+    // Una partida terminada no admite más turnos.
+    if (gameState.gameOver) {
+        return {
+            gameState,
+            roundEnded: false,
+            roundResult: null,
+            combatResult: null,
+            gameOver: true,
+            winner: gameState.winner
+        };
+    }
 
-    // El combate usa gameState.currentPlayer, así que debe
-    // resolverse ANTES de cambiar de jugador.
-    if (gameState.turnNumber > 1) {
-        combatResult = resolveBattlefieldCombat(gameState);
+    const nextPlayerIndex =
+        (gameState.currentPlayerIndex + 1) % gameState.players.length;
+
+    // La ronda termina cuando el turno vuelve al jugador inicial.
+    const roundEnded = nextPlayerIndex === gameState.firstPlayerIndex;
+
+    let roundResult = null;
+
+    if (roundEnded) {
+        roundResult = resolveRoundEnd(gameState);
+
+        // Si alguien llegó a 0 de salud, no se pasa al siguiente turno.
+        if (checkGameOver(gameState)) {
+            return {
+                gameState,
+                roundEnded,
+                roundResult,
+                combatResult: roundResult.combatResult,
+                gameOver: true,
+                winner: gameState.winner
+            };
+        }
     }
 
     endTurn(gameState);
 
     return {
         gameState,
-        combatResult
+        roundEnded,
+        roundResult,
+        combatResult: roundResult?.combatResult ?? null,
+        gameOver: false,
+        winner: null
     };
 }
 
@@ -776,4 +1034,26 @@ export function craftPlayerItem(gameState, itemName, slotIndex = null) {
     const result = craftItem(player, craftingItem, slotIndex);
 
     return result;
+}
+
+// Enviar una carta al cementerio. Su dueño robará una
+// carta adicional en su siguiente turno.
+function sendToGraveyard(player, card) {
+    player.graveyard.push(card);
+    player.extraDraws = (player.extraDraws ?? 0) + 1;
+}
+
+// Daño que devuelve el jugador cuando una criatura enemiga le pega.
+export function calculatePlayerDamage(player) {
+    player.damage = 0;
+
+    for (const item of player.toolbelt) {
+        const damage = Number(item.damage) || 0;
+
+        if (damage > 0) {
+            player.damage += damage;
+        }
+    }
+
+    return player.damage;
 }

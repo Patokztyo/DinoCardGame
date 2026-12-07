@@ -1,13 +1,17 @@
 import Phaser from "phaser";
-import { RESOURCE_LIMITS } from "../resources.js";
-import { gameStart, craftPlayerItem, endPlayerTurn, startTaming, continueTaming, placeTamedCreature } from "../setupGame.js";
-import { getDietFoodText, getFeedingCost } from "../taming.js";
+import { RESOURCE_LIMITS, hasEnoughResources } from "../resources.js";
+import { gameStart, craftPlayerItem, endPlayerTurn, startTaming, continueTaming, placeTamedCreature, placeFirstCreature, calculatePlayerDamage } from "../setupGame.js";
+import { getDietFoodText, getFeedingCost, getToolAmmo } from "../taming.js";
 
 export class GameScene extends Phaser.Scene {
 
     constructor() {
         super("GameScene");
     }
+
+    init(data) {
+        this.playerNames = data?.playerNames ?? this.playerNames ?? ["Jugador 1", "Jugador 2"];
+    };
 
     preload() {
         //Imágenes de Recursos
@@ -61,6 +65,10 @@ export class GameScene extends Phaser.Scene {
             // 1. Inicializar la partida mediante la lógica central.
             this.gameState = await gameStart();
 
+            this.gameState.players.forEach((player, index) => {
+                player.name = this.playerNames[index];
+            });
+
             // 2. Obtener referencias a los jugadores.
             this.player1 = this.gameState.players[0];
             this.player2 = this.gameState.players[1];
@@ -104,14 +112,6 @@ export class GameScene extends Phaser.Scene {
                 });
             }
 
-            // 7. Dibujar el tablero.
-            this.drawPlayer2Board();
-            this.drawSharedBattlefield();
-            this.drawPlayer1Board();
-            this.refreshBoardZones();
-            this.drawEndTurnButton();
-            this.createDropZones();
-
             // Un clic pequeño no se considera arrastre.
             this.input.dragDistanceThreshold = 6;
 
@@ -125,15 +125,9 @@ export class GameScene extends Phaser.Scene {
                 }
             });
 
-            this.drawHand();
-            this.drawTurnIndicator();
-
-            // Título y separación visual.
-            this.add.text(800, 450, "CAMPO DE BATALLA", {
-                fontSize: "12px",
-                color: "#cbd5e1",
-                fontStyle: "bold"
-            }).setOrigin(0.5);
+            // 7. Dibujar el tablero desde la perspectiva del jugador activo.
+            this.buildBoard();
+            this.showTurnCurtain();
 
             console.log("Partida inicializada:", this.gameState);
 
@@ -146,6 +140,10 @@ export class GameScene extends Phaser.Scene {
             );
 
         }
+    }
+
+    getPlayerName(player) {
+        return player.name ?? `Jugador ${player.id}`;
     }
 
 
@@ -854,9 +852,16 @@ export class GameScene extends Phaser.Scene {
         this.drawCreatureSlots(this.player2, 650, 390);
         this.drawCreatureSlots(this.player1, 650, 510);
 
+        // Botón para fabricar otra vez la última herramienta de domesticación.
+        this.drawRecraftTamingButton();
+
         // Criaturas en proceso de domesticación.
         this.drawTamingTarget(this.player1, 1360, 650);
         this.drawTamingTarget(this.player2, 240, 250);
+
+        // Daño de respuesta de cada jugador (cambia al fabricar o romperse herramientas).
+        this.player1DamageText?.setText(calculatePlayerDamage(this.player1));
+        this.player2DamageText?.setText(calculatePlayerDamage(this.player2));
     }
 
     // Dibujar la criatura que se está domesticando junto al
@@ -1023,7 +1028,7 @@ export class GameScene extends Phaser.Scene {
         });
     }
 
-    drawCraftingPanel(x, y, width, height, player, playerName) {
+    drawCraftingPanel(x, y, width, height, player, playerName, enabled = true) {
 
         const panel = this.add.rectangle(
             x, y,
@@ -1043,6 +1048,12 @@ export class GameScene extends Phaser.Scene {
             height - 10
         );
 
+        // Panel del rival: se ve, pero no se puede abrir.
+        if (!enabled) {
+            craftingImage.setAlpha(0.3);
+            return;
+        }
+
         // Hacer que ambos elementos respondan al clic.
         panel.setInteractive({ useHandCursor: true });
         craftingImage.setInteractive({ useHandCursor: true });
@@ -1059,17 +1070,13 @@ export class GameScene extends Phaser.Scene {
     refreshResourcesPanels() {
 
         this.drawResourcesPanel(
-            this.player1,
-            145,
-            750,
-            "Jugador 1"
+            this.player1, 145, 750,
+            this.getPlayerName(this.player1)
         );
 
         this.drawResourcesPanel(
-            this.player2,
-            1455,
-            150,
-            "Jugador 2"
+            this.player2, 1455, 150,
+            this.getPlayerName(this.player2)
         );
     }
     
@@ -1523,30 +1530,36 @@ export class GameScene extends Phaser.Scene {
     // --------------------------------------------------
 
     drawPlayer2Board() {
-        const color = 0x252a38;
 
-        // Identificación del jugador.
-        this.add.text(1425, 15, "JUGADOR 2", {
+        const playerName = this.getPlayerName(this.player2);
+
+        // Identificación del rival.
+        this.add.text(1470, 15, playerName.toUpperCase(), {
             fontSize: "18px",
             color: "#ffffff",
             fontStyle: "bold"
-        });
-        this.add.image(1547, 24, "Salud").setDisplaySize(30, 30);
-        this.player2HealthText = this.add.text(1565, 17, this.player2.health);
-
-        this.drawResourcesPanel(
-            this.player2, 1455, 150, "Jugador 2"
+        }).setOrigin(1, 0);
+        this.add.image(1487, 24, "Salud").setDisplaySize(30, 30);
+        this.player2HealthText = this.add.text(1505, 17, Math.max(0, this.player2.health));
+        this.add.image(1547, 24, "Ataque").setDisplaySize(26, 26);
+        this.player2DamageText = this.add.text(
+            1565, 17, calculatePlayerDamage(this.player2)
         );
 
+        this.drawResourcesPanel(
+            this.player2, 1455, 150, playerName
+        );
+
+        // Menú de Fabricación del rival: visible, pero sin acceso.
         this.drawCraftingPanel(
-            1380, 310, 80, 80, this.player2, "Jugador 2"
+            1380, 310, 80, 80, this.player2, playerName, false
         );
 
         this.drawPlayer2Hand();
 
-        // Cementerio y Mazo en las esquinas.
+        // El cementerio es información pública; el mazo no.
         this.drawGraveyardPanel(this.player2, 80, 330);
-        this.drawDeckPanel(this.player2, 1520, 330, "Jugador 2");
+        this.drawDeckPanel(this.player2, 1520, 330, playerName, false);
     }
 
     // --------------------------------------------------
@@ -1561,14 +1574,12 @@ export class GameScene extends Phaser.Scene {
             0x202634
         ).setStrokeStyle(2, 0x78839c);
 
-        // Fila del jugador 2.
-        this.add.text(230, 405, "Jugador 2", {
+        this.add.text(230, 405, this.getPlayerName(this.player2), {
             fontSize: "12px",
             color: "#cbd5e1"
         }).setOrigin(0, 0.5);
 
-        // Fila del jugador 1.
-        this.add.text(230, 495, "Jugador 1", {
+        this.add.text(230, 495, this.getPlayerName(this.player1), {
             fontSize: "12px",
             color: "#cbd5e1"
         }).setOrigin(0, 0.5);
@@ -1589,7 +1600,10 @@ export class GameScene extends Phaser.Scene {
 
         for (let i = 0; i < 3; i++) {
 
-            const x = startX + (i * 150);
+            // La fila del rival se ve en espejo: su espacio 0
+            // queda frente al espacio 2 del jugador activo.
+            const displaySlot = player === this.player2 ? 2 - i : i;
+            const x = startX + displaySlot * 150;
 
             // Fondo del espacio.
             const slotBackground = this.add.rectangle(
@@ -1647,29 +1661,37 @@ export class GameScene extends Phaser.Scene {
     // --------------------------------------------------
 
     drawPlayer1Board() {
-        // Identificación del jugador.
-        this.add.text(15, 875, "JUGADOR 1", {
+
+        const playerName = this.getPlayerName(this.player1);
+
+        // Identificación del jugador activo.
+        const nameText = this.add.text(15, 875, playerName.toUpperCase(), {
             fontSize: "18px",
             color: "#ffffff",
             fontStyle: "bold"
         });
-        this.add.image(142, 884, "Salud").setDisplaySize(30, 30);
-        this.player1HealthText = this.add.text(160, 877, this.player1.health);
 
-        // Mazo y cementerio en las esquinas superiores de esta mitad.
-        this.drawDeckPanel(this.player1, 80, 570, "Jugador 1");
+        // Salud y daño a continuación del nombre.
+        const statsX = nameText.x + nameText.width + 25;
+
+        this.add.image(statsX, 884, "Salud").setDisplaySize(30, 30);
+        this.player1HealthText = this.add.text(statsX + 18, 877, Math.max(0, this.player1.health));
+        this.add.image(statsX + 60, 884, "Ataque").setDisplaySize(26, 26);
+        this.player1DamageText = this.add.text(
+            statsX + 78, 877, calculatePlayerDamage(this.player1)
+        );
+
+        // Mazo y cementerio.
+        this.drawDeckPanel(this.player1, 80, 570, playerName);
         this.drawGraveyardPanel(this.player1, 1520, 570);
 
-        // Mano del jugador 1.
-        this.drawHand();
-
-        // Recursos y fabricación del jugador 1.
+        // Recursos y fabricación.
         this.drawResourcesPanel(
-            this.player1, 145, 750, "Jugador 1"
+            this.player1, 145, 750, playerName
         );
 
         this.drawCraftingPanel(
-            210, 590, 80, 80, this.player1, "Jugador 1"
+            210, 590, 80, 80, this.player1, playerName
         );
     }
 
@@ -2055,6 +2077,129 @@ export class GameScene extends Phaser.Scene {
     }
 
     // --------------------------------------------------
+    // PERSPECTIVA DEL JUGADOR ACTIVO
+    // --------------------------------------------------
+
+    // Construir todo el tablero con el jugador activo abajo
+    // y su rival arriba.
+    buildBoard() {
+
+        this.clearBoard();
+
+        this.player1 = this.gameState.currentPlayer;
+        this.player2 = this.gameState.players.find(
+            player => player !== this.player1
+        );
+
+        this.drawPlayer2Board();
+        this.drawSharedBattlefield();
+        this.drawPlayer1Board();
+        this.refreshBoardZones();
+        this.drawEndTurnButton();
+        this.createDropZones();
+        this.drawHand();
+        this.drawTurnIndicator();
+
+        this.add.text(800, 450, "CAMPO DE BATALLA", {
+            fontSize: "12px",
+            color: "#cbd5e1",
+            fontStyle: "bold"
+        }).setOrigin(0.5);
+    }
+
+    // Eliminar todos los elementos visuales para volver a dibujarlos.
+    clearBoard() {
+
+        this.tweens.killAll();
+        this.time.removeAllEvents();
+        this.recraftButton = null;
+
+        this.children.list
+            .slice()
+            .forEach(child => child.destroy());
+
+        // Referencias visuales guardadas en cada jugador.
+        const visualKeys = [
+            "resourcesPanel",
+            "productionZoneVisual",
+            "toolbeltVisual",
+            "tamingSlotVisual",
+            "battlefieldVisual",
+            "deckVisual",
+            "graveyardVisual",
+            "deckLabel",
+            "graveyardLabel",
+            "tamingTargetVisual"
+        ];
+
+        for (const player of this.gameState.players) {
+            for (const key of visualKeys) {
+                delete player[key];
+            }
+        }
+
+        this.handContainer = null;
+        this.player2HandContainer = null;
+        this.craftingPopup = null;
+        this.craftingFeedback = null;
+        this.toolReplacementPopup = null;
+        this.resourcesPopup = null;
+        this.deckPopup = null;
+        this.cardPreview = null;
+        this.floatingMessage = null;
+        this.selectedHandCard = null;
+        this.draggedCard = null;
+        this.dropZones = null;
+    }
+
+    // Pantalla para pasar el dispositivo sin revelar la mano.
+    showTurnCurtain() {
+
+        const curtain = this.add.container(0, 0).setDepth(4000);
+
+        const background = this.add.rectangle(
+            800, 450,
+            1600, 900,
+            0x0b0d14,
+            1
+        ).setInteractive();
+
+        const title = this.add.text(
+            800, 420,
+            `TURNO DE ${this.getPlayerName(this.player1).toUpperCase()}`,
+            {
+                fontSize: "36px",
+                color: "#ffffff",
+                fontStyle: "bold"
+            }
+        ).setOrigin(0.5);
+
+        const hint = this.add.text(
+            800, 480,
+            "Haz clic para comenzar",
+            {
+                fontSize: "18px",
+                color: "#cbd5e1"
+            }
+        ).setOrigin(0.5);
+
+        curtain.add([background, title, hint]);
+
+        // Cerrar al soltar el clic para que no llegue al tablero.
+        let armed = false;
+
+        background.on("pointerdown", () => {
+            armed = true;
+        });
+
+        background.on("pointerup", () => {
+            if (armed) {
+                curtain.destroy();
+            }
+        });
+    }
+
+    // --------------------------------------------------
     // ZONAS DONDE SE PUEDEN COLOCAR CARTAS
     // --------------------------------------------------
 
@@ -2119,13 +2264,14 @@ export class GameScene extends Phaser.Scene {
                 : !pending?.isTamed;
         }
 
-        // El tablero solo acepta criaturas ya domesticadas.
-        if (card.source !== "taming" || !card.creature?.isTamed) {
-            return false;
-        }
+        // El tablero acepta criaturas domesticadas o, si aún no has
+        // colocado ninguna, una criatura común directamente de la mano.
+        const canPlace = card.source === "taming"
+            ? card.creature?.isTamed
+            : !this.player1.hasPlacedCreature && card.creature?.rarity === 0;
 
-        if (dropZone.zone === "productionZone") {
-            return this.player1.productionZone.length < 3;
+        if (!canPlace) {
+            return false;
         }
 
         return !this.player1.battlefield[dropZone.slotIndex];
@@ -2186,10 +2332,13 @@ export class GameScene extends Phaser.Scene {
 
         } else {
 
-            result = {
-                success: false,
-                message: "Primero arrastra la criatura al Espacio de Domesticación."
-            };
+            // Carta de la mano soltada en el tablero.
+            result = placeFirstCreature(
+                this.gameState,
+                card.handIndex,
+                dropZone.zone,
+                dropZone.slotIndex
+            );
         }
 
         if (!result.success) {
@@ -2298,6 +2447,180 @@ export class GameScene extends Phaser.Scene {
         this.endTurnButton = this.add.container(0, 0, [button, buttonText]);
     }
 
+    // Botones debajo del Espacio de Domesticación:
+    //  1. Fabricar otra vez la última herramienta de domesticación.
+    //  2. Fabricar munición para la herramienta que está equipada.
+    drawRecraftTamingButton() {
+
+        if (this.recraftButton) {
+            this.recraftButton.destroy();
+        }
+
+        const container = this.add.container(0, 0);
+        this.recraftButton = container;
+
+        const player = this.player1;
+
+        // 1. Herramienta de domesticación.
+        const lastItem = this.craftingItems.find(
+            item => item.name === player.lastTamingItemName
+        );
+
+        if (lastItem) {
+
+            const blocked = player.tamingSlot
+                ? `Aún tienes ${player.tamingSlot.name} en el Espacio de Domesticación.`
+                : null;
+
+            this.drawCraftShortcut(
+                container, 1150, 718,
+                lastItem,
+                `↻ ${lastItem.name}`,
+                blocked
+            );
+        }
+
+        // 2. Munición de la herramienta equipada.
+        const ammo = getToolAmmo(player.tamingSlot);
+
+        if (ammo) {
+
+            const ammoItem = this.craftingItems.find(
+                item => item.name === ammo.name
+            );
+
+            if (ammoItem) {
+
+                const current = player.resources[ammo.resource] ?? 0;
+                const limit = RESOURCE_LIMITS[ammo.resource] ?? 0;
+
+                const blocked = current >= limit
+                    ? `Ya tienes la cantidad máxima de ${ammo.name}.`
+                    : null;
+
+                this.drawCraftShortcut(
+                    container, 1150, 752,
+                    ammoItem,
+                    `+${ammoItem.quantity ?? 1} ${ammo.name}`,
+                    blocked
+                );
+            }
+        }
+
+        return container;
+    }
+
+    // Botón rápido para fabricar un objeto. Muestra su costo
+    // (en rojo lo que no alcanza). Si blockedMessage tiene texto,
+    // el botón no fabrica y muestra ese aviso.
+    drawCraftShortcut(container, x, y, item, labelText, blockedMessage = null) {
+
+        const player = this.player1;
+
+        const canAfford = hasEnoughResources(player, item.cost);
+        const available = !blockedMessage && canAfford;
+
+        const background = this.add.rectangle(
+            x, y,
+            283, 28,
+            available ? 0x343b4c : 0x252a38
+        ).setStrokeStyle(1, available ? 0x7CFC90 : 0x78839c);
+
+        const label = this.add.text(
+            x - 132, y,
+            labelText,
+            {
+                fontSize: "11px",
+                color: available ? "#ffffff" : "#78839c",
+                fontStyle: "bold"
+            }
+        ).setOrigin(0, 0.5);
+
+        container.add([background, label]);
+
+        const resourceImages = {
+            wood: "Madera",
+            stone: "Piedra",
+            hide: "Piel",
+            metal: "Metal",
+            polymer: "Polímero",
+            berry: "Bayas",
+            meat: "Carne",
+            egg: "Huevo"
+        };
+
+        let costX = label.x + label.width + 14;
+
+        Object.entries(item.cost ?? {})
+            .filter(([resource, amount]) =>
+                resourceImages[resource] && Number(amount) > 0
+            )
+            .forEach(([resource, amount]) => {
+
+                const hasEnough =
+                    (player.resources[resource] ?? 0) >= amount;
+
+                const icon = this.add.image(
+                    costX, y,
+                    resourceImages[resource]
+                ).setDisplaySize(16, 16)
+                .setAlpha(available ? 1 : 0.5);
+
+                const amountText = this.add.text(
+                    costX + 10, y,
+                    String(amount),
+                    {
+                        fontSize: "11px",
+                        color: hasEnough ? "#cbd5e1" : "#ff7777"
+                    }
+                ).setOrigin(0, 0.5);
+
+                container.add([icon, amountText]);
+
+                costX += 32;
+            });
+
+        background.setInteractive({ useHandCursor: true });
+
+        background.on("pointerover", () => {
+            if (available) {
+                background.setFillStyle(0x4a5368);
+            }
+        });
+
+        background.on("pointerout", () => {
+            background.setFillStyle(available ? 0x343b4c : 0x252a38);
+        });
+
+        background.on("pointerdown", (pointer) => {
+
+            if (pointer.rightButtonDown()) {
+                return;
+            }
+
+            if (blockedMessage) {
+                this.showFloatingMessage(blockedMessage, "#ff7777");
+                return;
+            }
+
+            const result = craftPlayerItem(this.gameState, item.name);
+
+            this.showFloatingMessage(
+                result.message,
+                result.success ? "#7CFC90" : "#ff7777"
+            );
+
+            if (result.success) {
+                // Redibujar en el siguiente fotograma para no destruir
+                // el botón mientras Phaser procesa su clic.
+                this.time.delayedCall(0, () => {
+                    this.refreshBoardZones();
+                    this.refreshResourcesPanels();
+                });
+            }
+        });
+    }
+
     drawTurnIndicator() {
 
         this.turnIndicator = this.add.text(
@@ -2314,13 +2637,12 @@ export class GameScene extends Phaser.Scene {
     }
 
     updateTurnIndicator() {
-
-        const playerName = this.gameState.currentPlayer === this.player1
-            ? "Jugador 1"
-            : "Jugador 2";
+        this.turnIndicator.setText(
+            `Turno ${this.gameState.turnNumber} — ${this.getPlayerName(this.gameState.currentPlayer)}`
+        );
 
         this.turnIndicator.setText(
-            `Turno ${this.gameState.turnNumber} — ${playerName}`
+            `Ronda ${this.gameState.roundNumber + 1} · Turno ${this.gameState.turnNumber} — ${this.getPlayerName(this.gameState.currentPlayer)}`
         );
     }
 
@@ -2338,7 +2660,11 @@ export class GameScene extends Phaser.Scene {
             this.craftingFeedback = null;
         }
 
-        const { combatResult } = endPlayerTurn(this.gameState);
+        if (this.gameState.gameOver) {
+            return;
+        }
+
+        const { combatResult, gameOver, winner } = endPlayerTurn(this.gameState);
 
         if (combatResult) {
             if (combatResult.success) {
@@ -2348,7 +2674,98 @@ export class GameScene extends Phaser.Scene {
             }
         }
 
-        this.refreshAfterTurn();
+        this.buildBoard();
+
+        if (gameOver) {
+            this.showVictoryScreen(winner);
+            return;
+        }
+
+        this.showTurnCurtain();
+    }
+
+    // --------------------------------------------------
+    // FIN DE LA PARTIDA
+    // --------------------------------------------------
+
+    showVictoryScreen(winner) {
+
+        const screen = this.add.container(0, 0).setDepth(5000);
+
+        // Capa que cubre todo el tablero y bloquea sus clics.
+        const overlay = this.add.rectangle(
+            800, 450,
+            1600, 900,
+            0x000000,
+            0.85
+        ).setInteractive();
+
+        const isDraw = winner === null;
+
+        const title = this.add.text(
+            800, 360,
+            isDraw
+                ? "EMPATE"
+                : `¡${this.getPlayerName(winner).toUpperCase()} GANA!`,
+            {
+                fontSize: "56px",
+                color: isDraw ? "#facc15" : "#7CFC90",
+                fontStyle: "bold"
+            }
+        ).setOrigin(0.5);
+
+        const subtitle = this.add.text(
+            800, 430,
+            isDraw
+                ? "Ambos jugadores se quedaron sin salud."
+                : `${this.getPlayerName(winner === this.player1 ? this.player2 : this.player1)} se quedó sin salud.`,
+            {
+                fontSize: "18px",
+                color: "#cbd5e1"
+            }
+        ).setOrigin(0.5);
+
+        screen.add([overlay, title, subtitle]);
+
+        // Botones.
+        const buttons = [
+            {
+                label: "JUGAR DE NUEVO",
+                y: 520,
+                action: () => this.scene.restart({ playerNames: this.playerNames })
+            },
+            {
+                label: "MENÚ PRINCIPAL",
+                y: 590,
+                action: () => this.scene.start("MenuScene")
+            }
+        ];
+
+        for (const { label, y, action } of buttons) {
+
+            const button = this.add.rectangle(
+                800, y,
+                280, 50,
+                0x343b4c
+            ).setStrokeStyle(2, 0x78839c)
+            .setInteractive({ useHandCursor: true });
+
+            const text = this.add.text(
+                800, y,
+                label,
+                {
+                    fontSize: "18px",
+                    color: "#ffffff",
+                    fontStyle: "bold"
+                }
+            ).setOrigin(0.5);
+
+            button.on("pointerover", () => button.setFillStyle(0x4a5368));
+            button.on("pointerout", () => button.setFillStyle(0x343b4c));
+            button.on("pointerdown", action);
+
+            screen.add([button, text]);
+        }
     }
 
     // --------------------------------------------------
@@ -2495,16 +2912,19 @@ export class GameScene extends Phaser.Scene {
         label.setDepth(2);
         player.deckLabel = label;
 
-        panel.setInteractive({ useHandCursor: true });
-        label.setInteractive({ useHandCursor: true });
+        // Solo el jugador activo puede consultar su propio mazo.
+        if (player === this.player1) {
+            panel.setInteractive({ useHandCursor: true });
+            label.setInteractive({ useHandCursor: true });
 
-        panel.on("pointerdown", () => {
-            this.showDeckPopup(player, playerName);
-        });
+            panel.on("pointerdown", () => {
+                this.showDeckPopup(player, playerName);
+            });
 
-        label.on("pointerdown", () => {
-            this.showDeckPopup(player, playerName);
-        });
+            label.on("pointerdown", () => {
+                this.showDeckPopup(player, playerName);
+            });
+        }
     }
 
     drawGraveyardPanel(player, x, y) {
@@ -2561,14 +2981,19 @@ export class GameScene extends Phaser.Scene {
     }
 
     showGraveyardPopup(player) {
-        const playerName = player === this.player1
-            ? "Jugador 1"
-            : "Jugador 2";
-
-        this.showCardCollectionPopup(player, playerName, "graveyard");
+        this.showCardCollectionPopup(
+            player,
+            this.getPlayerName(player),
+            "graveyard"
+        );
     }
 
     showDeckPopup(player, playerName, collectionName = "deck") {
+
+        // El mazo del rival nunca se muestra.
+        if (collectionName === "deck" && player !== this.player1) {
+            return;
+        }
 
         // Obtener las cartas de la colección seleccionada.
         const cards = player[collectionName] ?? [];

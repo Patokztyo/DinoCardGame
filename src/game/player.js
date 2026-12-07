@@ -1,7 +1,8 @@
 export function createPlayer(id) {
     return {
+        name: "",
         id: id,
-        health: 10,
+        health: 20,
         damage: 0,
         turn: 0,
 
@@ -48,6 +49,9 @@ export function createPlayer(id) {
         tamingSlot: null,
         tamingTarget: null,
 
-        hasAttackedThisTurn: false
+        hasAttackedThisTurn: false,
+        hasPlacedCreature: false,
+        extraDraws: 0,
+        lastTamingItemName: null,
     };
 }

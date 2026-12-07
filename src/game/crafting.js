@@ -90,6 +90,8 @@ export function craftItem(player, craftingItem, slotIndex = null) {
 
       const replacedTool = player.tamingSlot;
       player.tamingSlot = createToolInstance(craftingItem);
+      // Recordar la herramienta para poder fabricarla de nuevo.
+      player.lastTamingItemName = craftingItem.name;
 
       return {
         success: true,

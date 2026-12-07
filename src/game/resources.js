@@ -1,14 +1,14 @@
 // Límites individuales de cada recurso.
 export const RESOURCE_LIMITS = {
   // Recursos de fabricación.
-  wood: 20,
-  stone: 20,
-  hide: 20,
-  metal: 20,
-  polymer: 20,
-  berry: 20,
-  meat: 20,
-  egg: 20,
+  wood: 30,
+  stone: 30,
+  hide: 30,
+  metal: 30,
+  polymer: 30,
+  berry: 30,
+  meat: 30,
+  egg: 30,
 
   // Munición tranquilizante.
   tranquilizerArrow: 20,

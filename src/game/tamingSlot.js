@@ -11,6 +11,7 @@ export function equipTamingTool(player, craftingItem) {
     }
 
     player.tamingSlot = createToolInstance(craftingItem);
+    player.lastTamingItemName = craftingItem.name;
 
     return {
         success: true,
