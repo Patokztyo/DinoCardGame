@@ -6,6 +6,10 @@ import { setupInitialToolbelt } from "./setupToolbelt";
 import { addResource } from "./resources";
 import { craftItem } from "./crafting";
 import { advanceTaming, clearTamingState } from "./taming";
+import {
+    triggerAbilities, getAttackBonus, getHealthBonus, getProductionBonus,
+    getDamageDealtPercent, getDamageTakenPercent, getAllyFlatReduction, refreshAuras
+} from "./abilities";
 
 // Orden de los recursos que producen las criaturas.
 const RESOURCE_ORDER = [
@@ -160,6 +164,20 @@ function drawOpeningHand(player) {
     }
 }
 
+// Producción real de una criatura: base + bonos de habilidades.
+// Devuelve un arreglo en el mismo orden que creature.production.
+export function getCreatureProduction(creature, owner) {
+
+    const bonus = getProductionBonus(creature, { owner });
+
+    return RESOURCE_ORDER.map((resource, index) => {
+        const base = Number(creature.production?.[index] ?? 0);
+
+        // El bono solo mejora lo que la criatura ya produce.
+        return base > 0 ? base + bonus : base;
+    });
+}
+
 // Recalcular la producción total del jugador.
 export function calculateProduction(player) {
 
@@ -168,35 +186,17 @@ export function calculateProduction(player) {
         player.production[resource] = 0;
     }
 
-    // Sumar la producción de cada criatura.
-    for (const creature of player.productionZone) {
+    const boardCreatures = [
+        ...player.productionZone,
+        ...player.battlefield.filter(Boolean)
+    ];
 
-        RESOURCE_ORDER.forEach((resource, index) => {
+    for (const creature of boardCreatures) {
 
-            const amount = Number(
-                creature.production?.[index] ?? 0
-            );
-
-            if (Number.isFinite(amount)) {
-                player.production[resource] += amount;
-            }
-        });
-    }
-
-    for (const creature of player.battlefield) {
-
-        if (!creature) {
-            continue;
-        }
-
-        RESOURCE_ORDER.forEach((resource, index) => {
-
-            const amount = Number(
-                creature.production?.[index] ?? 0
-            );
+        getCreatureProduction(creature, player).forEach((amount, index) => {
 
             if (Number.isFinite(amount)) {
-                player.production[resource] += amount;
+                player.production[RESOURCE_ORDER[index]] += amount;
             }
         });
     }
@@ -316,24 +316,20 @@ export function creatureCardLost(player, zone, space) {
         [lostCreature] = targetZone.splice(space, 1);
     }
 
-    sendToGraveyard(player, lostCreature);
+    const abilityEvents = sendToGraveyard(player, lostCreature);
 
     return {
         success: true,
-        creature: lostCreature
+        creature: lostCreature,
+        abilityEvents
     };
 }
 
 // Buscar un objetivo dando prioridad al slot opuesto.
-function findTargetSlot(zone, preferredSlot) {
+// isAlive permite ignorar criaturas que ya cayeron en este combate.
+function findTargetSlot(zone, preferredSlot, isAlive = () => true) {
 
-    const priority = [
-        preferredSlot,
-        0,
-        1,
-        2
-    ];
-
+    const priority = [preferredSlot, 0, 1, 2];
     const checkedSlots = new Set();
 
     for (const slot of priority) {
@@ -344,12 +340,78 @@ function findTargetSlot(zone, preferredSlot) {
 
         checkedSlots.add(slot);
 
-        if (zone[slot]) {
+        if (zone[slot] && isAlive(zone[slot])) {
             return slot;
         }
     }
 
     return -1;
+}
+
+// Ataque real de una criatura: base + bonos de habilidades pasivas.
+function effectiveAttack(creature, owner) {
+    const base = Number(creature.attack) || 0;
+    return Math.max(0, base + getAttackBonus(creature, { owner }));
+}
+
+// Salud real de una criatura: lo que le queda + bonos de habilidades.
+export function effectiveHealth(creature, owner) {
+    return Number(creature.health) + getHealthBonus(creature, { owner });
+}
+
+// Daño final de UN golpe, con las habilidades de ambos lados.
+// source/target pueden ser null (herramientas de respuesta, golpes al jugador).
+function calculateHitDamage(baseDamage, source, sourceOwner, target, targetOwner) {
+
+    // % extra que inflige el atacante.
+    const dealt = source
+        ? getDamageDealtPercent(source, { owner: sourceOwner, other: target })
+        : 0;
+
+    let damage = baseDamage;
+    let taken = 0;
+
+    if (target) {
+
+        // Reducción fija de las aliadas del objetivo (Mammoth).
+        let flat = 0;
+
+        for (const ally of targetOwner.battlefield) {
+            if (ally) {
+                flat += getAllyFlatReduction(ally, { owner: targetOwner });
+            }
+        }
+
+        damage = Math.max(0, damage - flat);
+
+        // % que reduce el propio objetivo.
+        taken = getDamageTakenPercent(target, { owner: targetOwner, other: source });
+    }
+
+    damage = damage * (1 + dealt / 100) * (1 - Math.min(taken, 100) / 100);
+
+    return Math.max(0, Math.round(damage));
+}
+
+// Buscar el golpe que derrotó a una criatura (el que cruza su salud a 0).
+function findKillingHit(hits, victim, startHealth) {
+
+    let remaining = startHealth;
+
+    for (const hit of hits) {
+
+        if (hit.victim !== victim) {
+            continue;
+        }
+
+        remaining -= hit.damage;
+
+        if (remaining <= 0) {
+            return hit;
+        }
+    }
+
+    return null;
 }
 
 // Desgastar las herramientas del Cinturón que aportan daño y no producen.
@@ -417,13 +479,35 @@ function validateDestination(player, zone, slotIndex) {
 // Colocar una criatura ya domesticada en su zona.
 function placeCreature(player, creature, zone, slotIndex) {
 
+    // Valores originales, para restaurarlos al ir al Cementerio.
+    creature.baseAttack ??= Number(creature.attack);
+    creature.baseHealth ??= Number(creature.health);
+
+    enterZone(creature, zone);
+
+    let placedSlot;
+
     if (zone === "battlefield") {
         player.battlefield[slotIndex] = creature;
-        return slotIndex;
+        placedSlot = slotIndex;
+    } else {
+        player.productionZone.push(creature);
+        placedSlot = player.productionZone.length - 1;
     }
 
-    player.productionZone.push(creature);
-    return player.productionZone.length - 1;
+    // La criatura ya está en el tablero: ahora sí cuenta para las copias.
+    const abilityEvents = [
+        ...triggerAbilities(creature, "onEnterBoard", { owner: player }),
+        ...refreshAuras(player)
+    ];
+
+    return { slot: placedSlot, abilityEvents };
+}
+
+// Registrar en qué zona está una criatura y reiniciar su contador de rondas.
+function enterZone(creature, zone) {
+    creature.boardZone = zone;
+    creature.roundsInZone = 0;
 }
 
 // Paso 1: mover una criatura de la mano al Espacio de Domesticación
@@ -527,7 +611,7 @@ export function placeTamedCreature(gameState, zone, slotIndex = null) {
     player.tamingTarget = null;
     clearTamingState(creature);
 
-    const placedSlot = placeCreature(player, creature, zone, slotIndex);
+    const { slot: placedSlot, abilityEvents } = placeCreature(player, creature, zone, slotIndex);
 
     const zoneName = zone === "battlefield"
         ? "al Campo de Batalla"
@@ -541,6 +625,7 @@ export function placeTamedCreature(gameState, zone, slotIndex = null) {
         creature,
         zone,
         slotIndex: placedSlot,
+        abilityEvents,
         message: `${creature.name} entró ${getZoneName(zone)}.`
     };
 }
@@ -593,7 +678,7 @@ export function placeFirstCreature(gameState, handIndex, zone, slotIndex = null)
 
     player.hand.splice(handIndex, 1);
 
-    const placedSlot = placeCreature(player, creature, zone, slotIndex);
+    const { slot: placedSlot, abilityEvents } = placeCreature(player, creature, zone, slotIndex);
 
     player.hasPlacedCreature = true;
 
@@ -603,48 +688,59 @@ export function placeFirstCreature(gameState, handIndex, zone, slotIndex = null)
         creature,
         zone,
         slotIndex: placedSlot,
+        abilityEvents,
         message: `${creature.name} entró ${getZoneName(zone)} sin necesidad de domesticarse.`
     };
 }
 
-// Si un jugador no tiene criaturas en el Campo de Batalla pero sí en la
-// Zona de Producción, estas pasan al Campo de Batalla antes del combate.
+// Refuerzos: solo si NINGUNO de los dos tiene criaturas en el Campo de Batalla
+// y AMBOS tienen criaturas en su Zona de Producción, estas pasan a pelear.
+// Refuerzos: si NINGUNO de los dos tiene criaturas en el Campo de Batalla,
+// los jugadores que tengan criaturas en su Zona de Producción las pasan a pelear.
+// Así, mientras exista alguna criatura en juego, siempre hay un atacante.
 function promoteProductionToBattlefield(gameState) {
 
     const movedCreatures = [];
+    const auraEvents = [];
+
+    const bothBattlefieldsEmpty = gameState.players.every(
+        player => !player.battlefield.some(Boolean)
+    );
+
+    if (!bothBattlefieldsEmpty) {
+        return { movedCreatures, auraEvents };
+    }
 
     for (const player of gameState.players) {
-
-        if (player.battlefield.some(Boolean)) {
-            continue;
-        }
 
         if (player.productionZone.length === 0) {
             continue;
         }
 
-        // La Zona de Producción tiene capacidad 3, igual que el Campo de Batalla.
         const promoted = player.productionZone.splice(0, BATTLEFIELD_SLOTS);
 
         promoted.forEach((creature, slot) => {
             player.battlefield[slot] = creature;
+            enterZone(creature, "battlefield");
 
-            movedCreatures.push({
-                playerId: player.id,
-                creature,
-                slot
-            });
+            movedCreatures.push({ playerId: player.id, creature, slot });
         });
+
+        auraEvents.push(...refreshAuras(player));
     }
 
-    return movedCreatures;
+    return { movedCreatures, auraEvents };
 }
 
 // Resolver los enfrentamientos del Campo de Batalla.
 export function resolveBattlefieldCombat(gameState) {
 
+    //Arreglo de todas las habilidades que se activan.
+    const abilityEvents = [];
+
     // Regla de desbloqueo: antes del cálculo, pasar Producción -> Batalla.
-    const movedCreatures = promoteProductionToBattlefield(gameState);
+    const { movedCreatures, auraEvents } = promoteProductionToBattlefield(gameState);
+    abilityEvents.push(...auraEvents);
 
     // Contraataques de las criaturas de la Zona de Producción.
     const counterattacks = [];
@@ -665,6 +761,9 @@ export function resolveBattlefieldCombat(gameState) {
 
     // Registrar todos los ataques antes de aplicar daños.
     const attacks = [];
+
+    // Registro de golpes a criaturas, en orden, para saber quién derrotó a quién.
+    const hits = [];
 
     // Daño acumulado que recibirá cada criatura.
     const creatureDamage = new Map();
@@ -688,6 +787,26 @@ export function resolveBattlefieldCombat(gameState) {
         { attacker: player2, defender: player1 }
     ];
 
+    // Salud proyectada: cuánta le quedaría a cada criatura con los golpes
+    // ya registrados. Sirve solo para repartir objetivos; el daño real se
+    // aplica al final.
+    const projectedHealth = new Map();
+
+    const ownerOf = new Map();
+    for (const player of gameState.players) {
+        for (const c of [...player.battlefield.filter(Boolean), ...player.productionZone]) {
+            ownerOf.set(c, player);
+        }
+    }
+
+    const baseHealth = creature => effectiveHealth(creature, ownerOf.get(creature));
+
+    const isAlive = creature => (projectedHealth.get(creature) ?? baseHealth(creature)) > 0;
+
+    const registerDamage = (creature, amount) => {
+        projectedHealth.set(creature, (projectedHealth.get(creature) ?? baseHealth(creature)) - amount);
+    };
+
     for (const { attacker, defender } of combatants) {
 
         for (let slot = 0; slot < 3; slot++) {
@@ -698,20 +817,15 @@ export function resolveBattlefieldCombat(gameState) {
                 continue;
             }
 
-            const attack = Math.max(
-                0,
-                Number(attackingCreature.attack) || 0
-            );
+            const attack = effectiveAttack(attackingCreature, attacker);
 
-            // 1. Buscar primero en el Campo de Batalla enemigo.
-            let targetSlot = findTargetSlot(
-                defender.battlefield,
-                2 - slot
-            );
-
+            // Jerarquía: Campo de Batalla > Zona de Producción > Jugador.
+            // Solo cuentan las criaturas que seguirían vivas.
             let target = null;
             let targetType = null;
-            let damage = attack;
+            let damage = 0;
+
+            let targetSlot = findTargetSlot(defender.battlefield, 2 - slot, isAlive);
 
             if (targetSlot !== -1) {
 
@@ -720,22 +834,16 @@ export function resolveBattlefieldCombat(gameState) {
 
             } else {
 
-                // 2. Si no hay enemigos en batalla, buscar en Producción.
-                targetSlot = findTargetSlot(
-                    defender.productionZone,
-                    2 - slot
-                );
+                targetSlot = findTargetSlot(defender.productionZone, 2 - slot, isAlive);
 
                 if (targetSlot !== -1) {
 
                     target = defender.productionZone[targetSlot];
                     targetType = "productionZone";
 
-                    // La criatura en Producción se defiende:
-                    // devuelve el golpe con su propio ataque.
-                    const counterDamage = Math.max(
-                        0,
-                        Number(target.attack) || 0
+                    // La criatura en Producción devuelve el golpe.
+                    const counterDamage = calculateHitDamage(
+                        effectiveAttack(target, defender), target, defender, attackingCreature, attacker
                     );
 
                     if (counterDamage > 0) {
@@ -745,6 +853,8 @@ export function resolveBattlefieldCombat(gameState) {
                             (creatureDamage.get(attackingCreature) || 0) + counterDamage
                         );
 
+                        registerDamage(attackingCreature, counterDamage);
+
                         counterattacks.push({
                             defender: target,
                             defenderPlayer: defender.id,
@@ -752,17 +862,28 @@ export function resolveBattlefieldCombat(gameState) {
                             targetPlayer: attacker.id,
                             damage: counterDamage
                         });
+
+                        hits.push({
+                            source: target,
+                            sourceOwner: defender,
+                            victim: attackingCreature,
+                            damage: counterDamage
+                        });
                     }
 
                 } else {
 
-                    // 3. Si ambas zonas están vacías, atacar al jugador.
+                    // Sin criaturas vivas en ninguna zona: golpe al jugador.
                     target = defender;
                     targetType = "player";
-
-                    damage = attack;
                 }
             }
+
+            damage = calculateHitDamage(
+                attack, attackingCreature, attacker,
+                targetType === "player" ? null : target,
+                defender
+            );
 
             attacks.push({
                 attacker: attackingCreature,
@@ -774,7 +895,6 @@ export function resolveBattlefieldCombat(gameState) {
                 damage
             });
 
-            // Acumular daño según el tipo de objetivo.
             if (targetType === "player") {
 
                 playerDamage.set(
@@ -782,8 +902,10 @@ export function resolveBattlefieldCombat(gameState) {
                     (playerDamage.get(defender) || 0) + damage
                 );
 
-                // El jugador herido devuelve el golpe a la criatura atacante.
-                const retaliation = retaliationDamage.get(defender) || 0;
+                // El jugador herido devuelve el golpe.
+                const retaliation = calculateHitDamage(
+                    retaliationDamage.get(defender) || 0, null, defender, attackingCreature, attacker
+                );
 
                 if (damage > 0 && retaliation > 0) {
 
@@ -791,6 +913,8 @@ export function resolveBattlefieldCombat(gameState) {
                         attackingCreature,
                         (creatureDamage.get(attackingCreature) || 0) + retaliation
                     );
+
+                    registerDamage(attackingCreature, retaliation);
 
                     retaliationCount.set(
                         defender,
@@ -803,6 +927,13 @@ export function resolveBattlefieldCombat(gameState) {
                         targetPlayer: attacker.id,
                         damage: retaliation
                     });
+
+                    hits.push({
+                        source: null,
+                        sourceOwner: defender,
+                        victim: attackingCreature,
+                        damage: retaliation
+                    });
                 }
 
             } else {
@@ -811,9 +942,39 @@ export function resolveBattlefieldCombat(gameState) {
                     target,
                     (creatureDamage.get(target) || 0) + damage
                 );
+
+                registerDamage(target, damage);
+
+                hits.push({
+                    source: attackingCreature,
+                    sourceOwner: attacker,
+                    victim: target,
+                    damage
+                });
             }
         }
     }
+
+    // Habilidades "al golpear": una vez por cada ataque que conecta.
+    for (const attack of attacks) {
+
+        if (attack.damage <= 0) {
+            continue;
+        }
+
+        const owner = attack.attackerPlayer === player1.id ? player1 : player2;
+
+        abilityEvents.push(...triggerAbilities(attack.attacker, "onHit", {
+            gameState,
+            owner,
+            victim: attack.target   // criatura o jugador
+        }));
+    }
+
+    // Salud antes del daño, para saber quién dio el golpe final.
+    const startHealth = new Map(
+        [...creatureDamage.keys()].map(creature => [creature, Number(creature.health)])
+    );
 
     // Aplicar daño a todas las criaturas simultáneamente.
     for (const [creature, damage] of creatureDamage) {
@@ -870,7 +1031,8 @@ export function resolveBattlefieldCombat(gameState) {
                     } else {
                         zone.cards.splice(i, 1);
                     }
-                    sendToGraveyard(player, creature);
+
+                    abilityEvents.push(...sendToGraveyard(player, creature));
 
                     defeatedCreatures.push({
                         playerId: player.id,
@@ -882,6 +1044,30 @@ export function resolveBattlefieldCombat(gameState) {
         }
     }
 
+    // Habilidades "al derrotar": se resuelven cuando ya se retiró a todas las derrotadas.
+    //const abilityEvents = [];
+
+    for (const defeat of defeatedCreatures) {
+
+        const hit = findKillingHit(
+            hits,
+            defeat.creature,
+            startHealth.get(defeat.creature)
+        );
+
+        defeat.killer = hit?.source ?? null;
+
+        if (!hit?.source) {
+            continue;
+        }
+
+        abilityEvents.push(...triggerAbilities(hit.source, "onKill", {
+            gameState,
+            owner: hit.sourceOwner,
+            victim: defeat.creature
+        }));
+    }
+
     return {
         success: true,
         attacks,
@@ -890,6 +1076,7 @@ export function resolveBattlefieldCombat(gameState) {
         retaliations,
         brokenTools,
         defeatedCreatures,
+        abilityEvents,
         playerDamage: Object.fromEntries(
             [...playerDamage].map(([player, damage]) => [
                 player.id,
@@ -985,6 +1172,67 @@ function checkGameOver(gameState) {
     return true;
 }
 
+// Criaturas que están en el tablero (Campo de Batalla y Zona de Producción).
+function boardCreatures(player) {
+    return [
+        ...player.battlefield.filter(Boolean),
+        ...player.productionZone
+    ];
+}
+
+// Después del combate: habilidades de fin de ronda, bajas por desgaste
+// y avance del contador de rondas en zona.
+function resolveRoundEndEffects(gameState) {
+
+    const abilityEvents = [];
+    const defeatedCreatures = [];
+
+    // 1. Habilidades "al final de la ronda".
+    for (const player of gameState.players) {
+        for (const creature of boardCreatures(player)) {
+            abilityEvents.push(...triggerAbilities(creature, "onRoundEnd", {
+                gameState,
+                owner: player
+            }));
+        }
+    }
+
+    // 2. Retirar las criaturas que se quedaron sin Salud.
+    for (const player of gameState.players) {
+
+        for (let i = 0; i < player.battlefield.length; i++) {
+
+            const creature = player.battlefield[i];
+
+            if (creature && creature.health <= 0) {
+                player.battlefield[i] = null;
+                abilityEvents.push(...sendToGraveyard(player, creature));
+                defeatedCreatures.push({ playerId: player.id, creature, zone: "battlefield" });
+            }
+        }
+
+        for (let i = player.productionZone.length - 1; i >= 0; i--) {
+
+            const creature = player.productionZone[i];
+
+            if (creature.health <= 0) {
+                player.productionZone.splice(i, 1);
+                abilityEvents.push(...sendToGraveyard(player, creature));
+                defeatedCreatures.push({ playerId: player.id, creature, zone: "productionZone" });
+            }
+        }
+    }
+
+    // 3. Una ronda más en su zona para las que siguen en el tablero.
+    for (const player of gameState.players) {
+        for (const creature of boardCreatures(player)) {
+            creature.roundsInZone = (creature.roundsInZone ?? 0) + 1;
+        }
+    }
+
+    return { abilityEvents, defeatedCreatures };
+}
+
 // Resolver todo lo que ocurre cuando ambos jugadores terminan un turno:
 // primero la producción (y el desgaste de herramientas) y después el combate.
 function resolveRoundEnd(gameState) {
@@ -995,12 +1243,14 @@ function resolveRoundEnd(gameState) {
     }));
 
     const combatResult = resolveBattlefieldCombat(gameState);
+    const roundEndResult = resolveRoundEndEffects(gameState);
 
     gameState.roundNumber++;
 
     return {
         production,
-        combatResult
+        combatResult,
+        roundEndResult
     };
 }
 
@@ -1013,6 +1263,7 @@ export function endPlayerTurn(gameState) {
             roundEnded: false,
             roundResult: null,
             combatResult: null,
+            roundEndResult: null,
             gameOver: true,
             winner: gameState.winner
         };
@@ -1036,6 +1287,7 @@ export function endPlayerTurn(gameState) {
                 roundEnded,
                 roundResult,
                 combatResult: roundResult.combatResult,
+                roundEndResult: roundResult.roundEndResult,
                 gameOver: true,
                 winner: gameState.winner
             };
@@ -1049,6 +1301,7 @@ export function endPlayerTurn(gameState) {
         roundEnded,
         roundResult,
         combatResult: roundResult?.combatResult ?? null,
+        roundEndResult: roundResult?.roundEndResult ?? null,
         gameOver: false,
         winner: null
     };
@@ -1088,8 +1341,22 @@ export function craftPlayerItem(gameState, itemName, slotIndex = null) {
 // Enviar una carta al cementerio. Su dueño robará una
 // carta adicional en su siguiente turno.
 function sendToGraveyard(player, card) {
+
+    // Vuelve a sus valores normales al salir del tablero.
+    if (card.baseAttack != null) {
+        card.attack = card.baseAttack;
+        card.health = card.baseHealth;
+    }
+
+    card.bonuses = null;
+
     player.graveyard.push(card);
     player.extraDraws = (player.extraDraws ?? 0) + 1;
+
+    return [
+        ...triggerAbilities(card, "onDeath", { owner: player }),
+        ...refreshAuras(player, card)   // a las aliadas se les quita el bono
+    ];
 }
 
 // Daño que devuelve el jugador cuando una criatura enemiga le pega.

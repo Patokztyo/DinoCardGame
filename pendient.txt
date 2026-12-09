@@ -1,2 +1,3 @@
 -Hacer que la partida funcione en ambas direcciones de los jugadores (Local y Online).
 -Funcionamiento de habilidades.
+--Arreglar al Direwolf y Hyaenodon.

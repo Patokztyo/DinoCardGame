@@ -1,6 +1,6 @@
 import Phaser from "phaser";
 import { RESOURCE_LIMITS, hasEnoughResources } from "../resources.js";
-import { gameStart, craftPlayerItem, endPlayerTurn, startTaming, continueTaming, placeTamedCreature, placeFirstCreature, calculatePlayerDamage } from "../setupGame.js";
+import { gameStart, craftPlayerItem, endPlayerTurn, startTaming, continueTaming, placeTamedCreature, placeFirstCreature, calculatePlayerDamage, getCreatureProduction } from "../setupGame.js";
 import { getDietFoodText, getFeedingCost, getToolAmmo } from "../taming.js";
 
 // Recursos que produce una carta, en el orden de creature.production.
@@ -56,6 +56,9 @@ export class GameScene extends Phaser.Scene {
         this.load.image("Salud", "/assets/attributes/Health.png");
         this.load.image("Ataque", "/assets/attributes/Damage.png");
         this.load.image("Dormir", "/assets/attributes/Torpor.png");
+        this.load.image("Terrestre", "/assets/types/Terrestre.png");
+        this.load.image("Aéreo", "/assets/types/Aéreo.png");
+        this.load.image("Acuático", "/assets/types/Acuático.png");
         this.load.image("Jungla", "/assets/backgrounds/Rainforest.jpg");
         this.load.image("Fondo Carnívoro", "/assets/backgrounds/Plains.png");
         this.load.image("Pradera", "/assets/backgrounds/Meadow.jpg");
@@ -71,6 +74,7 @@ export class GameScene extends Phaser.Scene {
         this.load.image("Río", "/assets/backgrounds/Río.jpg");
         this.load.image("Montaña", "/assets/backgrounds/Montaña.jpg");
         this.load.image("Desierto", "/assets/backgrounds/Desierto.jpg");
+        this.load.image("Secuoyas", "/assets/backgrounds/Secuoyas.jpg");
         this.load.image("Desconocido", "/assets/misc/Question.png");
         this.load.image("Fabricación", "/assets/misc/Crafting.png");
         this.load.image("Reverso Carta", "/assets/misc/ReverseCard.png");
@@ -260,28 +264,34 @@ export class GameScene extends Phaser.Scene {
             0x171923
         ).setStrokeStyle(1, rarityFrameColor);
 
+        const statColor = (value, base) =>
+            base == null || value === base ? "#ffffff" : value > base ? "#7CFC90" : "#ff7777";
+
+        // healthText:  color: statColor(creature.health, creature.baseHealth)
+        // attackText:  color: statColor(creature.attack, creature.baseAttack)
+
         const healthIcon = this.add.image(
-            x - 60, y + 15, "Salud"
-        ).setDisplaySize(40,40);
+            x - 80, y + 15, "Salud"
+        ).setDisplaySize(30,30);
 
         const healthText = this.add.text(
-            x - 33, y + 15,
+            x - 55, y + 15,
             `${creature.health}`,
             {
-                fontSize: "22px",
+                fontSize: "20px",
                 color: "#ffffff"
             }
         ).setOrigin(0.5);
 
         const attackIcon = this.add.image(
-            x + 45, y + 15, "Ataque"
-        ).setDisplaySize(30,30);
+            x + 55, y + 15, "Ataque"
+        ).setDisplaySize(24,24);
 
         const attackText = this.add.text(
-            x + 68, y + 15,
+            x + 78, y + 15,
             `${creature.attack}`,
             {
-                fontSize: "22px",
+                fontSize: "20px",
                 color: "#ffffff"
             }
         ).setOrigin(0.5);
@@ -307,23 +317,23 @@ export class GameScene extends Phaser.Scene {
                 break;
         };
 
-        const torporBackground = this.add.rectangle(
-            x + 70, y - 15, 50, 22, 
-            0x171923
-        ).setStrokeStyle(1, rarityFrameColor);
+        // const torporBackground = this.add.rectangle(
+        //     x + 70, y - 15, 50, 22, 
+        //     0x171923
+        // ).setStrokeStyle(1, rarityFrameColor);
 
-        const torporIcon = this.add.image(
-            x + 60, y - 15, "Dormir"
-        ).setDisplaySize(18,18);
+        // const torporIcon = this.add.image(
+        //     x + 60, y - 15, "Dormir"
+        // ).setDisplaySize(18,18);
 
-        const torporText = this.add.text(
-            x + 81, y - 15,
-            `${creature.torpor}`,
-            {
-                fontSize: "13px",
-                color: "#ffffff"
-            }
-        ).setOrigin(0.5);
+        // const torporText = this.add.text(
+        //     x + 81, y - 15,
+        //     `${creature.torpor}`,
+        //     {
+        //         fontSize: "13px",
+        //         color: "#ffffff"
+        //     }
+        // ).setOrigin(0.5);
 
         const dietIcon = this.add.image(
             x, y - 5, dietName
@@ -333,6 +343,33 @@ export class GameScene extends Phaser.Scene {
             x, y - 5,
             22, 0x171923
         ).setStrokeStyle(1, rarityFrameColor);
+
+        const typeIcon = this.add.image(
+            x - 32, y - 5, creature.type
+        ).setDisplaySize(22,22);
+
+        const typeBackground = this.add.circle(
+            x - 32, y - 5,
+            16, 0x171923
+        ).setStrokeStyle(1, rarityFrameColor);
+
+        const torporIcon = this.add.image(
+            x + 32, y - 10, "Dormir"
+        ).setDisplaySize(18,18);
+
+        const torporBackground = this.add.circle(
+            x + 32, y - 5,
+            16, 0x171923
+        ).setStrokeStyle(1, rarityFrameColor);
+
+        const torporText = this.add.text(
+            x + 32, y + 3,
+            `${creature.torpor}`,
+            {
+                fontSize: "10px",
+                color: "#ffffff"
+            }
+        ).setOrigin(0.5);
 
         // Habilidad.
         const ability = creature.abilityText?.trim()
@@ -416,10 +453,12 @@ export class GameScene extends Phaser.Scene {
             healthText,
             attackIcon,
             attackText,
-            dietBackground,
+            typeBackground,
+            typeIcon,
             torporBackground,
             torporIcon,
             torporText,
+            dietBackground,
             dietIcon,
             abilityText,
             ...productionElements
@@ -1622,13 +1661,13 @@ export class GameScene extends Phaser.Scene {
             const x = startX + displaySlot * 150;
 
             // Fondo del espacio.
-            const slotBackground = this.add.rectangle(
-                x, y,
-                72, 90,
-                0x343b4c
-            ).setStrokeStyle(2, 0x78839c);
+            // const slotBackground = this.add.rectangle(
+            //     x, y,
+            //     72, 90,
+            //     0x343b4c
+            // ).setStrokeStyle(2, 0x78839c);
 
-            battlefieldContainer.add(slotBackground);
+            // battlefieldContainer.add(slotBackground);
 
             const creature = player.battlefield[i];
 
@@ -1659,17 +1698,17 @@ export class GameScene extends Phaser.Scene {
 
             } else {
 
-                const emptyText = this.add.text(
-                    x, y,
-                    `Espacio ${i + 1}`,
-                    {
-                        fontSize: "11px",
-                        color: "#ffffff",
-                        align: "center"
-                    }
-                ).setOrigin(0.5);
+                // const emptyText = this.add.text(
+                //     x, y,
+                //     `Espacio ${i + 1}`,
+                //     {
+                //         fontSize: "11px",
+                //         color: "#ffffff",
+                //         align: "center"
+                //     }
+                // ).setOrigin(0.5);
 
-                battlefieldContainer.add(emptyText);
+                // battlefieldContainer.add(emptyText);
             }
         }
     }
@@ -2463,9 +2502,66 @@ export class GameScene extends Phaser.Scene {
             this.drawHand();
             this.refreshBoardZones();
             this.refreshResourcesPanels();
+            this.showStatEvents(result.abilityEvents);
         });
-
         return true;
+    }
+
+    // Posición en pantalla de una criatura que está en el tablero.
+    findCreaturePosition(creature) {
+
+        for (const player of [this.player1, this.player2]) {
+            for (const key of ["battlefieldVisual", "productionZoneVisual"]) {
+
+                const card = player[key]?.list.find(child => child.creatureRef === creature);
+
+                if (card) {
+                    return { x: card.x, y: card.y };
+                }
+            }
+        }
+
+        return null;
+    }
+
+    // "+N" flotante sobre cada carta cuyas estadísticas cambiaron.
+    showStatEvents(events = []) {
+
+        for (const event of events) {
+
+            if (event.type !== "stats") {
+                continue;
+            }
+
+            const position = this.findCreaturePosition(event.creature);
+
+            if (!position) {
+                continue;
+            }
+
+            // Ataque y Salud se apilan para que no se encimen.
+            [["attack", "Ataque"], ["health", "Salud"]]
+                .filter(([stat]) => event.changes[stat])
+                .forEach(([stat, icon], index) => {
+                    this.showStatChange(position.x, position.y - index * 26, event.changes[stat], icon);
+                });
+        }
+    }
+
+    // "+N" / "-N" sobre una carta durante las animaciones de la ronda.
+    showStatsEvent(event, snapshot) {
+
+        const base = snapshot.base.get(event.creature);
+
+        if (!base) {
+            return;
+        }
+
+        [["attack", "Ataque"], ["health", "Salud"]]
+            .filter(([stat]) => event.changes[stat])
+            .forEach(([stat, icon], index) => {
+                this.showStatChange(base.x, base.y - index * 26, event.changes[stat], icon);
+            });
     }
 
     showFloatingMessage(text, color = "#ffffff") {
@@ -2776,7 +2872,7 @@ export class GameScene extends Phaser.Scene {
         // Guardar el estado visual del tablero ANTES de resolver la ronda.
         const snapshot = this.captureCombatSnapshot();
 
-        const { combatResult, roundEnded, gameOver, winner } = endPlayerTurn(this.gameState);
+        const { combatResult, roundEndResult, roundEnded, gameOver, winner } = endPlayerTurn(this.gameState);
 
         const finish = () => {
             this.combatAnimating = false;
@@ -2792,6 +2888,10 @@ export class GameScene extends Phaser.Scene {
 
         const hasProduction = roundEnded && snapshot.producers.length > 0;
         const hasCombat = combatResult?.success === true;
+        const hasRoundEnd = roundEnded && roundEndResult && (
+            roundEndResult.abilityEvents.length > 0 ||
+            roundEndResult.defeatedCreatures.length > 0
+        );
 
         if (combatResult) {
             console.log(
@@ -2800,7 +2900,7 @@ export class GameScene extends Phaser.Scene {
             );
         }
 
-        if (hasProduction || hasCombat) {
+        if (hasProduction || hasCombat || hasRoundEnd) {
 
             this.beginAnimationLayer();
 
@@ -2812,6 +2912,10 @@ export class GameScene extends Phaser.Scene {
                 if (hasCombat) {
                     await this.playPromotionAnimation(combatResult, snapshot);
                     await this.playCombatAnimation(combatResult, snapshot);
+                }
+
+                if (hasRoundEnd) {
+                    await this.playRoundEndAnimation(roundEndResult, snapshot);
                 }
             })()
                 .catch(error => console.error("Error en la animación:", error))
@@ -2845,7 +2949,6 @@ export class GameScene extends Phaser.Scene {
 
     // Guardar la posición de cada carta y los valores previos al combate.
     captureCombatSnapshot() {
-
         const players = [this.player1, this.player2];
         const cards = new Map();
         const base = new Map();
@@ -2871,7 +2974,7 @@ export class GameScene extends Phaser.Scene {
                         });
                     }
 
-                    const resources = this.getCardProduction(data);
+                    const resources = this.getCardProduction(data, player);
 
                     if (resources.length > 0) {
                         producers.push({
@@ -2894,14 +2997,18 @@ export class GameScene extends Phaser.Scene {
     }
 
     // Recursos que produce una carta (criatura: arreglo; herramienta: objeto).
-    getCardProduction(data) {
+    getCardProduction(data, owner) {
+
+        const creatureProduction = Array.isArray(data.production)
+            ? getCreatureProduction(data, owner)
+            : null;
 
         return PRODUCTION_RESOURCES
             .map(([key, image], index) => ({
                 image,
                 amount: Number(
-                    Array.isArray(data.production)
-                        ? data.production[index]
+                    creatureProduction
+                        ? creatureProduction[index]
                         : data.production?.[key]
                 ) || 0
             }))
@@ -3098,6 +3205,11 @@ export class GameScene extends Phaser.Scene {
         });
 
         await Promise.all(movements);
+        for (const event of (result.abilityEvents ?? [])) {
+            if (event.type === "stats" && event.trigger === "aura" && !event.cause) {
+                this.showStatsEvent(event, snapshot);
+            }
+        }
         await this.wait(300);
     }
 
@@ -3177,6 +3289,17 @@ export class GameScene extends Phaser.Scene {
 
             await this.playCombatEvent(event, snapshot, healthShown);
 
+            // Habilidades "al golpear" de los atacantes de este enfrentamiento.
+            for (const ability of (result.abilityEvents ?? [])) {
+
+                const isHit = ability.trigger === "onHit" &&
+                    event.hits.some(h => h.isAttack && h.from.creature === ability.creature);
+
+                if (isHit) {
+                    this.showAbilityGains(ability, snapshot);
+                }
+            }
+
             // Apagar sus líneas.
             for (const hit of event.hits) {
                 if (hit.line) {
@@ -3198,9 +3321,40 @@ export class GameScene extends Phaser.Scene {
 
             dying.forEach(d => killed.add(d.creature));
 
+            // Habilidades "al retirarse": se muestran mientras la carta cae.
+            for (const ability of (result.abilityEvents ?? [])) {
+
+                if (
+                    ability.trigger === "onDeath" &&
+                    dying.some(d => d.creature === ability.creature)
+                ) {
+                    this.showAbilityGains(ability, snapshot);
+                }
+            }
+
             await Promise.all(
                 dying.map(d => this.playDefeat(d, snapshot, graveyardCount))
             );
+
+            for (const event of (result.abilityEvents ?? [])) {
+                if (
+                    event.type === "stats" && event.trigger === "aura" &&
+                    dying.some(d => d.creature === event.cause)
+                ) {
+                    this.showStatsEvent(event, snapshot);
+                }
+            }
+
+            // Habilidades "al derrotar" de las víctimas que caen ahora.
+            for (const ability of (result.abilityEvents ?? [])) {
+
+                if (
+                    ability.trigger === "onKill" &&
+                    dying.some(d => d.creature === ability.victim)
+                ) {
+                    this.showAbilityGains(ability, snapshot);
+                }
+            }
         }
 
         if (!this.skipCombat) {
@@ -3424,10 +3578,10 @@ export class GameScene extends Phaser.Scene {
 
         const text = this.add.text(x, y, `-${damage}`, {
             fontSize: "24px",
-            color: "#ff5555",
+            color: "#e63838",
             fontStyle: "bold",
             stroke: "#000000",
-            strokeThickness: 5
+            strokeThickness: 2
         }).setOrigin(0.5).setDepth(2560);
 
         this.tweens.add({
@@ -3492,7 +3646,7 @@ export class GameScene extends Phaser.Scene {
             color: "#ffffff",
             fontStyle: "bold",
             stroke: "#000000",
-            strokeThickness: 6
+            strokeThickness: 3
         }).setOrigin(0.5).setDepth(2600).setAlpha(0);
 
         await this.tweenAsync({ targets: banner, alpha: 1, duration: 250 });
@@ -3554,8 +3708,8 @@ export class GameScene extends Phaser.Scene {
                 .setScale(0.6)
                 .setAlpha(0);
 
-            const background = this.add.rectangle(0, 0, 66, 24, 0x171923, 0.9)
-                .setStrokeStyle(1, 0x7CFC90);
+            // const background = this.add.rectangle(0, 0, 66, 24, 0x171923, 0.9);
+                // .setStrokeStyle(1, 0x7CFC90);
 
             const icon = this.add.image(-20, 0, resource.image)
                 .setDisplaySize(18, 18);
@@ -3563,10 +3717,12 @@ export class GameScene extends Phaser.Scene {
             const amount = this.add.text(2, 0, `+${resource.amount}`, {
                 fontSize: "16px",
                 color: "#7CFC90",
-                fontStyle: "bold"
+                fontStyle: "bold",
+                stroke: "#000000",
+                strokeThickness: 2
             }).setOrigin(0, 0.5);
 
-            popup.add([background, icon, amount]);
+            popup.add([icon, amount]);
 
             // Aparece con un pequeño rebote...
             this.tweens.add({
@@ -3589,6 +3745,122 @@ export class GameScene extends Phaser.Scene {
                 onComplete: () => popup.destroy()
             });
         });
+    }
+
+    // "+N" / "-N" flotante con el ícono de una estadística sobre una carta.
+    showStatChange(x, y, amount, iconKey) {
+
+        const positive = amount > 0;
+        const color = positive ? "#7CFC90" : "#ff5555";
+
+        const popup = this.add.container(x, y - 52)
+            .setDepth(2560)
+            .setAlpha(0);
+
+        // const background = this.add.rectangle(0, 0, 66, 24, 0x171923, 0.9)
+        //     .setStrokeStyle(1, positive ? 0x7CFC90 : 0xff5555);
+
+        const icon = this.add.image(-20, 0, iconKey)
+            .setDisplaySize(18, 18);
+
+        const text = this.add.text(2, 0, `${positive ? "+" : ""}${amount}`, {
+            fontSize: "16px",
+            color,
+            fontStyle: "bold",
+            stroke: "#000000",
+            strokeThickness: 2
+        }).setOrigin(0, 0.5);
+
+        popup.add([icon, text]);
+
+        this.tweens.add({ targets: popup, alpha: 1, duration: 160 });
+
+        this.tweens.add({
+            targets: popup,
+            y: y - 90,
+            alpha: 0,
+            delay: 700,
+            duration: 600,
+            onComplete: () => popup.destroy()
+        });
+    }
+
+    // Efectos de fin de ronda: cambios de Salud y criaturas que caen por desgaste.
+    async playRoundEndAnimation(roundEnd, snapshot) {
+
+        const events = roundEnd.abilityEvents ?? [];
+        const defeated = roundEnd.defeatedCreatures ?? [];
+
+        if (events.length === 0 && defeated.length === 0) {
+            return;
+        }
+
+        await this.showBanner("FIN DE RONDA");
+
+        for (const ability of events) {
+
+            if (ability.type !== "health") {
+                continue;
+            }
+
+            const base = snapshot.base.get(ability.creature);
+
+            if (base) {
+                this.showStatChange(base.x, base.y, ability.amount, "Salud");
+            }
+        }
+
+        await this.wait(1000);
+
+        // El cementerio ya incluye estas bajas: partir de la cuenta anterior.
+        const graveyardCount = new Map(
+            this.gameState.players.map(player => [
+                player,
+                player.graveyard.length -
+                    defeated.filter(d => d.playerId === player.id).length
+            ])
+        );
+
+        for (const defeat of defeated) {
+
+            for (const ability of events) {
+                if (ability.trigger === "onDeath" && ability.creature === defeat.creature) {
+                    this.showAbilityGains(ability, snapshot);
+                }
+            }
+
+            await this.playDefeat(defeat, snapshot, graveyardCount);
+
+            for (const event of events) {
+                if (event.type === "stats" && event.trigger === "aura" && event.cause === defeat.creature) {
+                    this.showStatsEvent(event, snapshot);
+                }
+            }
+        }
+    }
+
+    // Mostrar los recursos ganados por una habilidad sobre su criatura.
+    showAbilityGains(ability, snapshot) {
+
+        const base = snapshot.base.get(ability.creature);
+
+        if (!base) {
+            return;
+        }
+
+        const resources = (ability.gains ?? [])
+            .map(gain => ({
+                image: PRODUCTION_RESOURCES.find(([key]) => key === gain.resource)?.[1],
+                amount: gain.amount
+            }))
+            .filter(resource => resource.image);
+
+        if (resources.length === 0) {
+            return;
+        }
+
+        this.showProductionPopup({ x: base.x, y: base.y, resources });
+        this.refreshResourcesPanels();
     }
     
     // --------------------------------------------------

@@ -14,7 +14,9 @@ export function setCreature(
     const creature = {
         name: newName,
         health: newHealth,
+        actualHealth: newHealth,
         attack: newAttack,
+        actualAtttack: newAttack,
         torpor: newTorpor,
         rarity: newRarity,
         type: newType,

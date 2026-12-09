@@ -1,54 +1,64 @@
 ﻿Nombre,Rareza,Dieta,Salud,Ataque,Dormir,Tipo,Hábitat,Madera,Piedra,Piel,Metal,Polímero,Baya,Carne,Huevo,Habilidad,ID
 Dodo,0,0,2,1,5,Terrestre,Playa,,,,,,,,1,Produce 2 [Carne] al retirarse al [Cementerio].,0
-Ovis,0,0,2,1,5,Terrestre,Pradera,,,1,,,,,,Aumenta +1 su proucción por cada turno en [Zona de Producción].,1
-Dilophosaurus,0,1,2,2,5,Terrestre,Playa,,,,,,,1,,,2
-Pachy,0,0,2,2,15,Terrestre,Montaña,,1,,,,,,,Produce 1 [Metal] cada dos turnos.,3
-Parasaurolophus,0,0,2,2,15,Terrestre,Pradera,,,,,,1,,,,4
-Phiomia,0,0,3,1,10,Terrestre,Playa,,,1,,,,2,,Pierde -1 [Salud] cada turno.,5
+Ovis,0,0,2,1,5,Terrestre,Pradera,,,1,,,,,,Produce 2 [Piel] y 1 [Carne] al retirarse al [Cementerio].,1
+Dilophosaurus,0,1,1,2,5,Terrestre,Playa,,,,,,,1,,Aplica 1 [Veneno] al objetivo.,2
+Pachy,0,0,2,2,10,Terrestre,Montaña,,1,,,,,,,Produce 1 [Metal] cada dos turnos.,3
+Parasaurolophus,0,0,2,2,10,Terrestre,Pradera,,,,,,1,,,,4
+Phiomia,0,0,5,1,10,Terrestre,Playa,,,1,,,,2,,Pierde -1 [Salud] cada turno.,5
 Triceratops,0,0,3,2,15,Terrestre,Pradera,1,,,,,1,,,,6
-Moschops,1,2,1,1,20,Terrestre,Pradera,1,,,,,1,1,,,7
-Compsognathus,0,1,1,2,5,Terrestre,Playa,,,,,,,1,,Roba 1 [Carta] adicional al comienzo del turno.,8
-Ichthyornis,1,1,1,2,15,Aéreo,Playa,,,,,,,,1,Produce 1 [Carne] al golpear a un enemigo.,9
-Utahraptor,0,1,2,2,15,Terrestre,Pradera,,,,,,,1,,Produce 2 [Carne] al derrotar a un enemigo.,10
-Ichthyosaurus,1,2,2,2,20,Acuático,Océano,,,,,,1,1,,,11
-Troodon,1,1,1,3,15,Terrestre,Pradera,,,,,,,2,,Permite mandar a un aliado al [Cementerio] por turno.,12
-Ankylosaurus,2,0,4,3,40,Terrestre,Montaña,,,,1,,2,,,Produce 2 [Metal] al derrotar a un objetivo.,13
-Lystrosaurus,0,0,2,1,5,Terrestre,Pradera,,,,,,,,,Aumenta +2 [Salud] a los aliados en [Zona de Producción].,14
+Moschops,1,2,1,1,15,Terrestre,Pradera,1,,,,,1,1,,,7
+Compsognathus,0,1,1,1,5,Terrestre,Playa,,,,,,,1,,Aumenta +1 [Salud] y +1 [Ataque] por cada [Compsognathus] en el tablero.,8
+Ichthyornis,1,1,2,1,10,Aéreo,Playa,,,,,,,,1,Produce 1 [Carne] y 1 [Baya] al golpear a un enemigo.,9
+Utahraptor,0,1,2,2,10,Terrestre,Pradera,,,,,,,1,,Produce 2 [Carne] al derrotar a un enemigo.,10
+Ichthyosaurus,1,2,2,2,15,Acuático,Océano,,,,,,1,1,,,11
+Troodon,1,1,2,1,15,Terrestre,Pradera,,,1,,,,1,,Permite mandar a un aliado al [Cementerio] por turno.,12
+Ankylosaurus,2,0,4,3,40,Terrestre,Montaña,,,,2,,2,,,Produce 2 [Metal] al derrotar a un objetivo.,13
+Lystrosaurus,0,0,3,1,5,Terrestre,Pradera,,,,,,,,,Aumenta +2 [Salud] a los aliados en [Zona de Producción].,14
 Carnotaurus,2,1,3,4,35,Terrestre,Pradera,,,1,,,,2,,Aumenta +50% [Daño] contra objetivos de menor [Rareza].,15
-Doedicurus,2,0,5,2,30,Terrestre,Montaña,,3,,,,,,,Evita ser enviado al [Cementerio] una vez.,16
-Kairuku,1,1,1,2,15,Terrestre,Glaciar,,,,,1,,,1,"Al estar en [Campo de Batalla], Evita el [Aturdimiento] en el bando aliado una vez.",17
-Castoroides,1,0,2,3,40,Terrestre,Río,2,,,,,,,,,18
-Baryonyx,2,1,3,3,45,Acuático,Río,,,,,,,,,Al golpear tiene 50% de [Aturdir] al objetivo durante el siguiente turno.,19
-Achatina,2,2,3,1,15,Terrestre,Pantano,,,,,2,,,,Evita ser enviado al [Cementerio] una vez.,20
-Dimorphodon,1,1,1,3,25,Aéreo,Jungla,,,,,,,,,"Permite atacar a cualquier criatura del enemigo, tras atacar es enviado al [Cementerio].",21
+Doedicurus,2,0,5,2,30,Terrestre,Montaña,,3,,1,,,,,Evita ser enviado al [Cementerio] una vez.,16
+Kairuku,1,1,3,1,15,Terrestre,Glaciar,,,,,1,,,1,"Al estar en [Campo de Batalla], Evita el [Aturdimiento] en el bando aliado una vez.",17
+Castoroides,1,0,3,3,40,Terrestre,Río,2,,,,,,,,Produce 2 [Madera] y 1 [Baya] al golpear a un enemigo.,18
+Baryonyx,2,1,4,3,45,Acuático,Río,,,,,,,,,Al golpear tiene 50% de [Aturdir] al objetivo durante el siguiente turno.,19
+Achatina,2,2,4,1,15,Terrestre,Pantano,,,,,2,,,,Evita ser enviado al [Cementerio] una vez.,20
+Dimorphodon,1,1,1,3,25,Aéreo,Jungla,,,1,,,,,,"Permite atacar a cualquier criatura del enemigo, tras atacar es enviado al [Cementerio].",21
 Gallimimus,1,2,2,2,15,Terrestre,Pradera,,,,,,2,,1,,22
 Pegomastax,2,0,2,2,20,Terrestre,Pradera,,,,,,1,,,"Al atacar, permite robar 1 unidad de cualquier recurso del enemigo.",23
-Microraptor,2,1,2,2,25,Aéreo,Jungla,,,,,,,,,"Si el objetivo atacado es de menor [Rareza], [Aturde] durante el siguiente turno.",24
-Hyaenodon,2,1,2,2,25,Terrestre,Pradera,,,1,,,,1,,Aumenta +2 [Salud] al derrotar a un enemigo. Aumenta +2 [Ataque] por cada [Hyaenodon] en [Campo de Batalla].,25
-Sabertooth,2,1,2,4,35,Terrestre,Tundra,,,3,,,,1,,,26
-Direwolf,2,1,2,2,35,Terrestre,Tundra,,,2,,,,1,,Aumenta +3 [Ataque] por cada [Direwolf] en [Campo de Batalla].,27
-Oviraptor,2,3,2,2,30,Terrestre,Pradera,,,,,,,,2,"Cuando un aliado consume [Huevo], le otorga +1 [Salud] y +1 [Ataque].",28
+Microraptor,2,1,2,2,25,Aéreo,Jungla,,,1,,,,,,"Si el objetivo atacado es de menor [Rareza], [Aturde] durante el siguiente turno.",24
+Hyaenodon,1,1,2,2,15,Terrestre,Pradera,,,1,,,,1,, Aumenta +2 [Ataque] por cada [Hyaenodon] aliado en el tablero.,25
+Sabertooth,2,1,3,3,30,Terrestre,Tundra,,,3,,,,1,,,26
+Direwolf,2,1,3,2,30,Terrestre,Tundra,,,2,,,,1,,Aumenta +2 [Ataque] y +1 [Salud] por cada [Direwolf] aliado en el tablero.,27
+Oviraptor,2,3,3,1,30,Terrestre,Pradera,,,,,,,,2,"Cuando un aliado consume [Huevo], le otorga +1 [Salud] y +1 [Ataque].",28
 Stegosaurus,2,0,6,2,75,Terrestre,Pradera,2,,,,,2,,,Reduce -10% [Daño] recibido.,29
 Titanoboa,2,3,2,4,55,Terrestre,Pantano,,,1,,,,3,1,Antes de atacar consume 1 [Huevo] para aumentar +2 [Salud].,30
-Megalodon,3,1,4,4,65,Acuático,Océano,,,1,,,,3,,Aumenta +50% [Daño] contra objetivos [Acuáticos].,31
+Megalodon,3,1,4,6,65,Acuático,Océano,,,1,,,,2,,Aumenta +50% [Daño] contra objetivos [Acuáticos].,31
 Daeodon,3,1,5,2,85,Terrestre,Tundra,,,1,,,1,2,,"Al comenzar turno y estar en [Campo de Batalla], aumenta +2 [Salud] a los aliados dentro de [Campo de Batalla], consume 2 [Carne] por cada aliadoo afectado.",32
-Mesopithecus,3,0,3,1,45,Terrestre,Jungla,,,,,,2,,,Antes de atacar consume 1 [Huevo] para aumentar +4 [Daño] durante ese turno.,33
-Hesperornis,3,1,2,2,40,Terrestre,Río,,,,,2,,1,1,Produce 3 [Polímero] al retirarse al [Cementerio].,34
-Allosaurus,3,1,4,4,65,Terrestre,Pradera,,,,,,,3,,Produce 4 [Piel] al derrotar a un enemigo.,35
-Mammoth,3,0,5,4,75,Terrestre,Tundra,3,1,,,,2,,,Reduce -2 [Ataque] a los ataques dirigidos hacia aliados mientras se encuentre en [Campo de Batalla].,36
-Woolly Rhino,3,0,4,5,75,Terrestre,Tundra,1,3,,,,2,,,Aumenta +2 [Ataque] por cada turno que pase en [Campo de Batalla].,37
+Mesopithecus,1,0,3,2,20,Terrestre,Jungla,,,,,,2,,,Antes de atacar consume 1 [Huevo] para aumentar +4 [Daño] durante ese turno.,33
+Hesperornis,2,1,2,2,25,Terrestre,Río,,,,,2,,1,1,Produce 3 [Polímero] al retirarse al [Cementerio].,34
+Allosaurus,3,1,5,4,60,Terrestre,Pradera,,,,,,,3,,Aumenta +3 [Ataque] y +2 [Salud] por cada [Allosaurus] aliado en el tablero.,35
+Mammoth,3,0,6,4,75,Terrestre,Tundra,3,1,,,,2,,,Reduce -2 [Ataque] a los ataques dirigidos hacia aliados mientras se encuentre en [Campo de Batalla].,36
+Woolly Rhino,3,0,5,5,75,Terrestre,Tundra,1,3,,,,2,,,Aumenta +2 [Ataque] por cada turno que pase en [Campo de Batalla].,37
 Kentrosaurus,3,0,6,2,75,Terrestre,Montaña,,1,,2,,1,,,Inflige 2 [Daño] a sus agresores.,38
 Diplodocus,3,0,7,3,75,Terrestre,Pradera,2,2,,,,2,,,Produce 5 [Piel] y 4 [Carne] al retirarse al [Cementerio].,39
-Argentavis,3,1,5,3,75,Aéreo,Montaña,,3,,2,,,1,,Aumenta +1 [Salud] por cada turno en [Zona de Producción].,40
+Argentavis,3,1,5,3,75,Aéreo,Montaña,,1,1,2,,,1,,Aumenta +1 [Salud] por cada turno en [Zona de Producción].,40
 Dire Bear,3,2,4,6,65,Terrestre,Montaña,,,1,,,2,2,,"Al estar en [Zona de Producción], atrae los ataques dirigidos a esa área y reduce el daño recibido en un 50%.",41
-Gigantoraptor,3,3,5,3,65,Terrestre,Pradera,,,,,,1,1,2,"Al inicio del combate, consume 3 [Huevos] para aumentar +3 [Salud] y +2 [Ataque] a los aliados [Ovívoros].",42
-Dunkleosteus,3,1,6,3,80,Acuático,Océano,,2,,4,,,,,,43
-Liopleurodon,3,1,2,2,80,Acuático,Océano,,,,,,,,,"Al ser enviado al [Cementerio], roba 3 [Cartas] en el siguiente turno y llena la [Piel] y [Polímero] al máximo.",44
-Plesiosaurus,3,1,5,5,85,Acuático,Océano,,,2,,,,3,,,45
-Rex,4,1,6,6,120,Terrestre,Pradera,,,2,,,,4,,"Si es la criatura de mayor [Rareza] en [Campo de Batalla], aumenta +6 [Ataque].",46
-Spinosaurus,4,1,5,6,120,Acuático,Río,,,2,,2,,3,,Aumenta +50% [Daño] contra objetivos de su misma [Rareza].,47
-Yutyrannus,4,1,5,5,125,Terrestre,Tundra,,,4,,,,2,,"Al estar en [Campo de Batalla], aumenta +3 [Ataque] a los aliados.",48
-Brontosaurus,4,0,8,4,110,Terrestre,Pradera,2,2,,,,3,,,Reduce -25% [Daño] recibido de [Herbívoros].,49
-Therizinosaurus,4,0,5,6,120,Terrestre,Jungla,4,,2,,,1,,,"Al derrotar a un objetivo, aumenta +4 [Ataque] y +50% [Salud] del [Daño] infligido.",50
-Amargasaurus,4,0,6,5,100,Terrestre,Desierto,2,,,3,,2,,,Produce 2 [Metal] al derrotar a un objetivo.,51
-Mosasaurus,4,1,7,6,125,Acuático,Océano,,,,,,,3,,,52
+Gigantoraptor,3,3,5,4,75,Terrestre,Pradera,,,,,,1,1,2,"Al inicio del combate, consume 3 [Huevos] para aumentar +3 [Salud] y +2 [Ataque] a los aliados [Ovívoros].",42
+Dunkleosteus,3,1,7,4,80,Acuático,Océano,,2,,4,,,,,,43
+Liopleurodon,3,1,9,2,80,Acuático,Océano,,,,3,3,3,3,,Pierde -4 [Salud] cada turno.,44
+Plesiosaurus,3,1,7,5,85,Acuático,Océano,,,2,,,,3,,,45
+Rex,4,1,8,6,120,Terrestre,Pradera,,,2,,,,4,,"Si es la criatura de mayor [Rareza] en [Campo de Batalla], aumenta +6 [Ataque].",46
+Spinosaurus,4,1,7,7,120,Acuático,Río,,,2,,2,,3,,Aumenta +50% [Daño] contra objetivos de su misma [Rareza].,47
+Yutyrannus,4,1,7,5,125,Terrestre,Tundra,,,4,,,,2,,"Al estar en [Campo de Batalla], aumenta +3 [Ataque] a los aliados.",48
+Brontosaurus,4,0,10,4,110,Terrestre,Pradera,2,2,,,,3,,,Reduce -25% [Daño] recibido de [Herbívoros].,49
+Therizinosaurus,4,0,6,8,120,Terrestre,Jungla,4,,2,,,1,,,"Al derrotar a un objetivo, aumenta +4 [Ataque] y +50% [Salud] del [Daño] infligido.",50
+Amargasaurus,4,0,8,6,100,Terrestre,Desierto,2,,,3,,2,,,Aplica 3 [Quemadura] al objetivo.,51
+Mosasaurus,4,1,9,6,125,Acuático,Océano,,,,,,,3,,Produce 3 [Carne] y 2 [Piel] al golpear a un enemigo.,52
+Trilobite,0,2,3,1,10,Acuático,Océano,,,,,,1,1,,,53
+Archaeopteryx,1,2,2,1,10,Aéreo,Secuoyas,1,,,,,1,,,"Al debilitarse, aumenta +3 [Salud] a los aliados [Aéreos] en el tablero.",54
+Pteranodon,1,1,2,2,20,Aéreo,Playa,,,,,,,,,"Al domesticarse, aumenta +2 [Ataque] a los aliados [Aéreos] en el tablero.",55
+Pelagornis,2,1,3,2,20,Aéreo,Playa,,,,,,,,,Aumenta +250% [Daño] contra objetivos [Acuáticos].,56
+Eurypterid,2,1,4,2,25,Acuático,Océano,,,,,,,,,Aplica 2 [Veneno] al objetivo. Duplica el efecto contra objetivos [Acuáticos].,57
+Megaraptor,3,1,5,5,75,Terrestre,Jungla,,,1,,,,2,,"Al estar en [Campo de Batalla], aumenta +2 [Ataque] y +2 [Salud] a los aliados cuyo nombre lleven ""Raptor"", excepto [Megaraptor].",58
+Shastasaurus,3,2,8,2,75,Acuático,Océano,,,3,,2,,,,"Al estar en [Campo de Batalla], aumenta +3 [Ataque] y +3 [Salud] a los [Ichthyosaurus] aliados.",59
+Concavenator,2,1,4,3,35,Terrestre,Desierto,,,2,1,,,,,Pierde -1 [Salud] y aumenta +2 [Ataque] cada turno.,60
+Fasolasuchus,3,1,6,4,80,Terrestre,Desierto,,3,,3,,,,,Aumenta +50% [Daño] contra objetivos del [Desierto].,61
+Palaeoctopus,3,1,4,5,60,Acuático,Océano,,,,,1,,2,,"Al terminar la ronda en el [Campo de Batalla], el y su opuesto intercambian posiciones con su respectivo aliado en [Zona de Producción].",62
