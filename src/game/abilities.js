@@ -1,4 +1,4 @@
-import { addResource } from "./resources";
+import { addResource, spendResources } from "./resources";
 
 // Entrega una lista de recursos respetando los límites.
 // Devuelve solo lo que de verdad se añadió.
@@ -123,14 +123,38 @@ function healthPerRoundTemplate() {
 // Si el golpe es contra/desde un jugador, other es null y casi todas dan false.
 const CONDITIONS = {
     lowerRarity:      ({ creature, other }) => other != null && other.rarity < creature.rarity,
+    higherRarity:      ({ creature, other }) => other != null && other.rarity > creature.rarity,
     sameRarity:       ({ creature, other }) => other != null && other.rarity === creature.rarity,
+    isTerrestrial:        ({ other }) => other != null && other.type === "Terrestre",
+    isAerial:        ({ other }) => other != null && other.type === "Aéreo",
     isAquatic:        ({ other }) => other != null && other.type === "Acuático",
     isHerbivore:      ({ other }) => other != null && other.diet === 0,
+    isCarnivore:      ({ other }) => other != null && other.diet === 1,
+    isOmnivore:      ({ other }) => other != null && other.diet === 2,
+    isOvivorous:      ({ other }) => other != null && other.diet === 3,
+    isDesert:      ({ other }) => other != null && other.habitat === "Desierto",
+    isBeach:      ({ other }) => other != null && other.habitat === "Playa",
+    isRedwood:      ({ other }) => other != null && other.habitat === "Secuoyas",
+    isMountain:      ({ other }) => other != null && other.habitat === "Montaña",
+    isOcean:      ({ other }) => other != null && other.habitat === "Océano",
+    isSwamp:      ({ other }) => other != null && other.habitat === "Pantano",
+    isPlains:      ({ other }) => other != null && other.habitat === "Pradera",
+    isTundra:      ({ other }) => other != null && other.habitat === "Tundra",
+    isGlaciar:      ({ other }) => other != null && other.habitat === "Glaciar",
+    isJungle:      ({ other }) => other != null && other.habitat === "Jungla",
+    isRiver:      ({ other }) => other != null && other.habitat === "Río",
     inProductionZone: ({ creature }) => creature.boardZone === "productionZone",
+    inBattlefield: ({ creature }) => creature.boardZone === "battlefield",
+    willAttack: ({ creature, engaged }) => engaged?.willAttack.has(creature) ?? false,
+    willBeHit:  ({ creature, engaged }) => engaged?.willBeHit.has(creature) ?? false,
+    willFight:  ({ creature, engaged }) =>
+        Boolean(engaged && (engaged.willAttack.has(creature) || engaged.willBeHit.has(creature))),
+    evenRound: ({ gameState }) => ((gameState?.roundNumber ?? 0) % 2) === 1,   // "Ronda N" par
 };
 
 // Sin condición (undefined) siempre se cumple.
-const conditionMet = (name, ctx) => !name || Boolean(CONDITIONS[name]?.(ctx));
+const conditionMet = (names, ctx) =>
+    [].concat(names ?? []).every(name => Boolean(CONDITIONS[name]?.(ctx)));
 
 // PASIVA: "+X% de daño infligido" (opcionalmente con condición).
 // params: { percent, condition? }
@@ -209,7 +233,58 @@ export function getBonuses(creature) {
         aura:      { attack: 0, health: 0 }
     };
 
+    creature.bonuses.temporary ??= { attack: 0, health: 0 };
+
     return creature.bonuses;
+}
+
+// Ataque extra que dura solo el combate actual.
+export const getTemporaryAttack = (creature) =>
+    creature.bonuses?.temporary?.attack ?? 0;
+
+// Al terminar el combate, las mejoras temporales se van.
+export function clearTemporaryBonuses(creature) {
+    if (creature.bonuses?.temporary) {
+        creature.bonuses.temporary = { attack: 0, health: 0 };
+    }
+}
+
+// Al terminar el combate, las mejoras temporales se van.
+// Devuelve los cambios aplicados (o null si no había nada).
+export function expireTemporaryBonuses(creature) {
+
+    const temporary = creature.bonuses?.temporary;
+
+    if (!temporary || (!temporary.attack && !temporary.health)) {
+        return null;
+    }
+
+    const changes = {};
+
+    if (temporary.attack) {
+        changes.attack = -temporary.attack;
+    }
+
+    if (temporary.health) {
+
+        const before = Number(creature.health);
+        const floor = healthFloor(creature, getBonuses(creature).aura.health);
+
+        // Si ya estaba en el piso (o por debajo), no cambia.
+        const after = before <= floor
+            ? before
+            : Math.max(before - temporary.health, floor);
+
+        creature.health = after;
+
+        if (after !== before) {
+            changes.health = after - before;
+        }
+    }
+
+    creature.bonuses.temporary = { attack: 0, health: 0 };
+
+    return Object.keys(changes).length > 0 ? changes : null;
 }
 
 // Salud máxima que puede conservar una criatura cuando pierde bonos de aura:
@@ -240,8 +315,8 @@ function copyBoostOnEnterTemplate() {
             const name = params.name ?? creature.name;
 
             // Copias que ya estaban (en cualquier zona del tablero).
-            const others = [...owner.battlefield.filter(Boolean), ...owner.productionZone]
-                .filter(card => card !== creature && card.name === name);
+            const others = [...owner.battlefield, ...owner.productionZone]
+                .filter(card => card && card !== creature && card.name === name);
 
             if (others.length === 0) {
                 return null;
@@ -298,11 +373,468 @@ function allyAuraTemplate() {
                 return null;
             }
 
-            if (!params.targets.includes(target.name)) {
+            if (params.targets === "allies") {
+
+                // Todas las aliadas menos ella misma.
+                if (target === creature) {
+                    return null;
+                }
+
+            } else if (!params.targets.includes(target.name)) {
                 return null;
             }
 
             return { attack: params.attack ?? 0, health: params.health ?? 0 };
+        }
+    };
+}
+
+// Aplica estadísticas a una carta.
+// temporary: solo dura el combate (por ahora únicamente Ataque).
+// Aplica estadísticas a una carta. temporary: solo dura el combate.
+function boostCreature(target, stats, temporary = false) {
+
+    const changes = {};
+
+    for (const stat of ["attack", "health"]) {
+
+        const amount = stats[stat] ?? 0;
+
+        if (!amount) {
+            continue;
+        }
+
+        if (temporary) {
+
+            getBonuses(target).temporary[stat] += amount;
+
+            // El Ataque temporal lo suma effectiveAttack; la Salud sí se guarda
+            // en la carta para que pueda absorber daño.
+            if (stat === "health") {
+                target.health = Number(target.health) + amount;
+            }
+
+        } else {
+
+            target[stat] = Number(target[stat]) + amount;
+            getBonuses(target).permanent[stat] += amount;
+        }
+
+        changes[stat] = amount;
+    }
+
+    return changes;
+}
+
+// EVENTO: (opcionalmente paga un costo y) mejora estadísticas.
+// params: {
+//   cost?: { recurso: cantidad },
+//   stats: { attack?, health? },
+//   temporary?: true,
+//   targets: "self" | "allies",
+//   targetZone?, includeSelf?, targetDiet?   (solo con "allies")
+//   zone?: zona en la que debe estar la criatura
+//   condition?: nombre o lista de nombres de condiciones
+// }
+function costBoostTemplate(trigger) {
+    return {
+        trigger,
+
+        run(ctx, params) {
+
+            const { owner, creature, victim } = ctx;
+
+            if (Number(creature.health) <= 0) {
+                return null;
+            }
+
+            if (params.zone && creature.boardZone !== params.zone) {
+                return null;
+            }
+
+            if (!conditionMet(params.condition, ctx)) {
+                return null;
+            }
+
+            const board = [...owner.battlefield, ...owner.productionZone].filter(Boolean);
+
+            // "survives": la portadora debe seguir en el tablero (por ejemplo, al derrotar).
+            if (params.survives && !board.includes(creature)) {
+                return null;
+            }
+
+            const targets = params.targets === "allies"
+                ? board.filter(card =>
+                    (params.includeSelf || card !== creature) &&
+                    Number(card.health) > 0 &&
+                    (!params.targetZone || params.targetZone === "any" || card.boardZone === params.targetZone) &&
+                    (params.targetDiet === undefined || card.diet === params.targetDiet) &&
+                    (params.targetType === undefined || card.type === params.targetType)
+                )
+                : [creature];
+
+            if (targets.length === 0) {
+                return null;
+            }
+
+            // Sin recursos suficientes no se activa ni se gasta nada.
+            if (params.cost && !spendResources(owner, params.cost)) {
+                return null;
+            }
+
+            const events = params.cost
+                ? [{
+                    type: "spend",
+                    trigger,
+                    playerId: owner.id,
+                    creature,
+                    source: creature,
+                    victim,
+                    spent: Object.entries(params.cost).map(([resource, amount]) => ({ resource, amount }))
+                }]
+                : [];
+
+            for (const target of targets) {
+
+                const changes = boostCreature(target, params.stats, params.temporary);
+
+                if (Object.keys(changes).length === 0) {
+                    continue;
+                }
+
+                events.push({
+                    type: "stats",
+                    trigger,
+                    playerId: owner.id,
+                    creature: target,
+                    source: creature,
+                    victim,
+                    temporary: Boolean(params.temporary),
+                    changes
+                });
+            }
+
+            // Las aliadas pueden reaccionar al gasto de recursos.
+            if (params.cost) {
+
+                for (const ally of board) {
+
+                    if (ally === creature) {
+                        continue;
+                    }
+
+                    const reactions = triggerAbilities(ally, "onAllySpend", {
+                        owner,
+                        spender: creature,
+                        spent: params.cost
+                    });
+
+                    events.push(...reactions.map(event => ({ ...event, trigger, source: creature })));
+                }
+            }
+
+            return events;
+        }
+    };
+}
+
+// REACCIÓN: cuando una aliada gasta cierto recurso, la mejora.
+// params: { resource, stats: { attack?, health? } }
+function rewardAllySpendTemplate() {
+    return {
+        trigger: "onAllySpend",
+
+        run({ owner, creature, spender, spent }, params) {
+
+            // Excepto quien tiene la habilidad.
+            if (creature === spender || Number(creature.health) <= 0) {
+                return null;
+            }
+
+            if (!(spent[params.resource] > 0)) {
+                return null;
+            }
+
+            const changes = boostCreature(spender, params.stats);
+
+            if (Object.keys(changes).length === 0) {
+                return null;
+            }
+
+            return {
+                type: "stats",
+                playerId: owner.id,
+                creature: spender,
+                changes
+            };
+        }
+    };
+}
+
+// PASIVA: "Si es la criatura de mayor Rareza en el Campo de Batalla, +X Ataque."
+// params: { attack, strict? }   strict: true = debe ser la única con esa Rareza
+function rarityLeaderTemplate() {
+    return {
+        trigger: null,
+
+        modifyAttack({ owner, creature }, params) {
+
+            if (creature.boardZone !== "battlefield") {
+                return 0;
+            }
+
+            const rivals = owner.battlefield.filter(card =>
+                card && card !== creature && Number(card.health) > 0
+            );
+
+            const isLeader = rivals.every(card =>
+                params.strict
+                    ? card.rarity < creature.rarity
+                    : card.rarity <= creature.rarity
+            );
+
+            return isLeader ? params.attack : 0;
+        }
+    };
+}
+
+// PASIVA: cuando la atacan, devuelve daño fijo al agresor.
+// params: { amount }
+function reflectDamageTemplate() {
+    return {
+        trigger: null,
+        modifyReflectDamage: (ctx, params) => params.amount
+    };
+}
+
+// EVENTO: evita que la criatura sea enviada al Cementerio (una sola vez).
+// params: { health? }  Salud con la que se queda (por defecto 1).
+function preventDeathTemplate() {
+    return {
+        trigger: "onWouldDie",
+
+        run({ owner, creature }, params) {
+
+            if (creature.deathPrevented) {
+                return null;
+            }
+
+            creature.deathPrevented = true;
+            creature.health = params.health ?? 1;
+
+            return {
+                type: "saved",
+                trigger: "onWouldDie",
+                playerId: owner.id,
+                creature,
+                health: creature.health
+            };
+        }
+    };
+}
+
+const BASIC_RESOURCES = ["wood", "stone", "hide", "metal", "polymer", "berry", "meat", "egg"];
+
+// EVENTO: cada N rondas produce recursos extra al entregar la producción.
+// params: { resource, amount, every }
+function periodicProductionTemplate() {
+    return {
+        trigger: "onProduction",
+
+        run({ owner, creature }, params) {
+
+            // Contador propio de la carta (se reinicia al ir al Cementerio).
+            creature.productionTicks = (creature.productionTicks ?? 0) + 1;
+
+            if (creature.productionTicks % (params.every ?? 1) !== 0) {
+                return null;
+            }
+
+            const gains = grantResources(owner, [
+                { resource: params.resource, amount: params.amount }
+            ]);
+
+            if (gains.length === 0) {
+                return null;
+            }
+
+            return { type: "production", trigger: "onProduction", playerId: owner.id, creature, gains };
+        }
+    };
+}
+
+// EVENTO: al golpear, roba recursos del más abundante del rival.
+// params: { amount }
+function stealResourceTemplate() {
+    return {
+        trigger: "onHit",
+
+        run({ gameState, owner, creature }, params) {
+
+            const enemy = gameState.players.find(player => player !== owner);
+
+            if (!enemy) {
+                return null;
+            }
+
+            // El más abundante (en empate, el primero del orden).
+            let top = null;
+
+            for (const resource of BASIC_RESOURCES) {
+
+                const amount = enemy.resources[resource] ?? 0;
+
+                if (amount > 0 && (!top || amount > top.amount)) {
+                    top = { resource, amount };
+                }
+            }
+
+            if (!top) {
+                return null;
+            }
+
+            // addResource respeta el límite: solo se quita al rival lo que cupo.
+            const { amountAdded } = addResource(owner, top.resource, Math.min(params.amount, top.amount));
+
+            if (!amountAdded) {
+                return null;
+            }
+
+            enemy.resources[top.resource] -= amountAdded;
+
+            return {
+                type: "production",      // el escenario ya sabe mostrarlo
+                trigger: "onHit",
+                playerId: owner.id,
+                creature,
+                stolenFrom: enemy.id,
+                gains: [{ resource: top.resource, amount: amountAdded }]
+            };
+        }
+    };
+}
+
+// PASIVA: ignora el Campo de Batalla enemigo al atacar.
+function ignoreBattlefieldTemplate() {
+    return { trigger: null, modifyIgnoreBattlefield: () => 1 };
+}
+
+// ACTIVA: el jugador la usa. La parte de "mandar al aliado al Cementerio" la hace
+// sacrificeAlly() en setupGame.js; esta plantilla solo da la mejora a la portadora.
+// params: { stats: { attack?, health? } }   ctx: { owner, target }
+function sacrificeAllyTemplate() {
+    return {
+        trigger: "onActivate",
+
+        run({ owner, creature }, params) {
+
+            if (Number(creature.health) <= 0) {
+                return null;
+            }
+
+            const changes = boostCreature(creature, params.stats);
+
+            if (Object.keys(changes).length === 0) {
+                return null;
+            }
+
+            return { type: "stats", trigger: "onActivate", playerId: owner.id, creature, changes };
+        }
+    };
+}
+
+// Carril (índice) que ocupa una criatura en su zona, o -1 si no está en el tablero.
+function laneOf(owner, creature) {
+
+    const inBattlefield = owner.battlefield.indexOf(creature);
+
+    return inBattlefield !== -1
+        ? inBattlefield
+        : owner.productionZone.indexOf(creature);
+}
+
+// Intercambia las dos criaturas de un carril: battlefield[lane] <-> productionZone[lane].
+// "moved" evita que una criatura cambie de zona dos veces en la misma ronda.
+function swapLane(player, lane, moved) {
+
+    const front = player.battlefield[lane];
+    const back = player.productionZone[lane];
+
+    if (!front || !back || moved.has(front) || moved.has(back)) {
+        return null;
+    }
+
+    // Las que ya van a caer no se mueven.
+    if (Number(front.health) <= 0 || Number(back.health) <= 0) {
+        return null;
+    }
+
+    player.battlefield[lane] = back;
+    player.productionZone[lane] = front;
+
+    back.boardZone = "battlefield";
+    front.boardZone = "productionZone";
+
+    // Cambiaron de zona: reinician su contador de rondas. Va en -1 porque
+    // resolveRoundEndEffects les suma 1 al final de esta misma ronda.
+    back.roundsInZone = -1;
+    front.roundsInZone = -1;
+
+    moved.add(front);
+    moved.add(back);
+
+    // front = la que ahora está en Producción; back = la que ahora está en Batalla.
+    return { playerId: player.id, lane, nowInBattlefield: back, nowInProduction: front };
+}
+
+// EVENTO: al terminar la ronda, intercambia posiciones en su carril.
+// params: { ally?: true, enemy?: true }
+function laneSwapTemplate() {
+    return {
+        trigger: "onRoundEnd",
+
+        run({ gameState, owner, creature, moved }, params) {
+
+            const lane = laneOf(owner, creature);
+
+            if (lane === -1 || Number(creature.health) <= 0) {
+                return null;
+            }
+
+            const swaps = [];
+
+            if (params.ally) {
+                swaps.push(swapLane(owner, lane, moved));
+            }
+
+            if (params.enemy) {
+                const enemy = gameState.players.find(player => player !== owner);
+
+                // Mismo emparejamiento que el combate: 0 con 2, 1 con 1, 2 con 0.
+                swaps.push(swapLane(enemy, 2 - lane, moved));
+            }
+
+            const done = swaps.filter(Boolean);
+
+            if (done.length === 0) {
+                return null;
+            }
+
+            const events = [{
+                type: "swap",
+                trigger: "onRoundEnd",
+                playerId: owner.id,
+                creature,
+                swaps: done
+            }];
+
+            // Cambiaron de zona: las auras (Megaraptor, Shastasaurus) se recalculan.
+            for (const playerId of new Set(done.map(swap => swap.playerId))) {
+                const player = gameState.players.find(p => p.id === playerId);
+                events.push(...refreshAuras(player, creature));
+            }
+
+            return events;
         }
     };
 }
@@ -320,6 +852,22 @@ const TEMPLATES = {
     copyBoostOnEnter: copyBoostOnEnterTemplate(),
     productionOnDeath: productionTemplate("onDeath"),
     allyAura: allyAuraTemplate(),
+    laneSwap: laneSwapTemplate(),
+    boostBeforeAttack: costBoostTemplate("onBeforeAttack"),
+    boostOnRoundEnd:   costBoostTemplate("onRoundEnd"),
+    boostOnCombatStart: costBoostTemplate("onCombatStart"),
+    rewardAllySpend:    rewardAllySpendTemplate(),
+    rarityLeader:  rarityLeaderTemplate(),
+    reflectDamage: reflectDamageTemplate(),
+    preventDeath:  preventDeathTemplate(),
+    boostOnEnterBoard:  costBoostTemplate("onEnterBoard"),
+    periodicProduction: periodicProductionTemplate(),
+    stealResource:      stealResourceTemplate(),
+    ignoreBattlefield:  ignoreBattlefieldTemplate(),
+    sacrificeAlly:      sacrificeAllyTemplate(),
+    boostOnKill:           costBoostTemplate("onKill"),
+    boostOnDeath:          costBoostTemplate("onDeath"),
+    productionOnEnterBoard: productionTemplate("onEnterBoard"),
 };
 
 // ---------------------------------------------------------
@@ -330,31 +878,55 @@ const CREATURE_ABILITIES = {
 //   1: [{ template: "growthPerRound", params: { stat: "production", zone: "productionZone", amount: 1 } }],
   0: [{ template: "productionOnDeath", params: { resource: "meat", amount: 2 } }],                                        // Dodo
   1: [{ template: "productionOnDeath", params: { resource: "hide", amount: 2, secondResource: "meat", secondAmount: 1 } }], // Ovis
+  3: [{ template: "periodicProduction", params: { resource: "metal", amount: 1, every: 2 } }],
   5: [{ template: "healthPerRound", params: { zone: "any", amount: -1 } }],
   8: [{ template: "copyBoostOnEnter", params: { attack: 1, health: 1 } }],
   9: [{ template: "productionOnHit", params: { resource: "meat",  amount: 1, secondResource: "berry", secondAmount: 1 } }],
   10: [{ template: "productionOnKill", params: { resource: "meat",  amount: 2 } }], // Utahraptor
+  12: [{ template: "sacrificeAlly", params: { stats: { attack: 2, health: 1 } } }],
   13: [{ template: "productionOnKill", params: { resource: "metal", amount: 2 } }], // Ankylosaurus
+  14: [{ template: "boostOnEnterBoard", params: { targets: "allies", targetZone: "productionZone", stats: { health: 1 } } }],
   15: [{ template: "damageDealt",  params: { percent: 50,  condition: "lowerRarity" } }],
+  16: [{ template: "preventDeath", params: { health: 1 } }],
   18: [{ template: "productionOnHit", params: { resource: "wood",  amount: 2, secondResource: "berry", secondAmount: 1 } }],
+  20: [{ template: "preventDeath", params: { health: 1 } }],
+  21: [{ template: "ignoreBattlefield", params: {} }],
+  23: [{ template: "stealResource", params: { amount: 2 } }],
+  25: [{ template: "copyBoostOnEnter", params: { attack: 2, health: 0 } }],   // Hyaenodon
+  27: [{ template: "copyBoostOnEnter", params: { attack: 2, health: 1 } }],   // Direwolf
+  28: [{ template: "rewardAllySpend", params: { resource: "egg", stats: { attack: 1, health: 1 } } }],   // Oviraptor
   29: [{ template: "damageTaken",  params: { percent: 10 } }],
+  30: [{ template: "boostBeforeAttack", params: { cost: { egg: 1 }, condition: "willFight", targets: "self", stats: { attack: 1, health: 2 } } }],
   31: [{ template: "damageDealt",  params: { percent: 50,  condition: "isAquatic" } }],
+  32: [{ template: "boostOnRoundEnd", params: { cost: { meat: 3 }, zone: "battlefield", targets: "allies", targetZone: "battlefield", includeSelf: true, stats: { health: 2 } } }],
+  33: [{ template: "boostBeforeAttack", params: { cost: { egg: 1 }, condition: "willAttack", targets: "self", temporary: true, stats: { attack: 4 } } }],
   34: [{ template: "productionOnDeath", params: { resource: "polymer", amount: 3 } }],
   35: [{ template: "copyBoostOnEnter", params: { attack: 3, health: 2 } }], // Allosaurus
   36: [{ template: "allyFlatReduction", params: { zone: "battlefield", amount: 2 } }],
   37: [{ template: "growthPerRound", params: { stat: "attack", zone: "battlefield", amount: 2 } }],
+  38: [{ template: "reflectDamage", params: { amount: 2 } }],
   39: [{ template: "productionOnDeath", params: { resource: "hide", amount: 5, secondResource: "meat", secondAmount: 4 } }],
-  41: [{ template: "damageTaken",  params: { percent: 50,  condition: "inProductionZone" }}],
-  47: [{ template: "damageDealt",  params: { percent: 50,  condition: "sameRarity" } }],
-  49: [{ template: "damageTaken",  params: { percent: 25,  condition: "isHerbivore" } }],
-  56: [{ template: "damageDealt",  params: { percent: 250, condition: "isAquatic" } }],
-  25: [{ template: "copyBoostOnEnter", params: { attack: 2, health: 0 } }],   // Hyaenodon
-  27: [{ template: "copyBoostOnEnter", params: { attack: 2, health: 1 } }],   // Direwolf
   40: [{ template: "healthPerRound", params: { zone: "productionZone", amount: 1 } }],
-  44: [{ template: "healthPerRound", params: { zone: "any", amount: -4 } }],
+  41: [{ template: "damageTaken",  params: { percent: 50,  condition: "inProductionZone" }}],
+  42: [{ template: "boostOnCombatStart", params: { cost: { egg: 3 }, targets: "allies", targetDiet: 3, stats: { attack: 2, health: 3 } } }],   // Gigantoraptor
+  44: [{ template: "healthPerRound", params: { zone: "any", amount: -3 } }],
+  46: [{ template: "rarityLeader", params: { attack: 6 } }],
+  47: [{ template: "damageDealt",  params: { percent: 50,  condition: "sameRarity" } }],
+  48: [{ template: "allyAura", params: { zone: "battlefield", targets: "allies", attack: 3, health: 1 } }],
+  49: [{ template: "damageTaken",  params: { percent: 25,  condition: "isHerbivore" } }],
+  50: [{ template: "boostOnKill", params: { survives: true, targets: "self", stats: { attack: 3, health: 2 } } }],
   52: [{ template: "productionOnHit", params: { resource: "meat",  amount: 3, secondResource: "hide", secondAmount: 2 } }],
-  58: [{ template: "allyAura", params: { zone: "battlefield", targets: ["Utahraptor", "Microraptor", "Oviraptor"], attack: 2, health: 2 } }], // Megaraptor
+  53: [{ template: "productionOnEnterBoard", params: { resource: "metal", amount: 1 } }],
+  54: [{ template: "boostOnDeath", params: { targets: "allies", targetZone: "any", targetType: "Aéreo", stats: { health: 3 } } }],
+  55: [{ template: "boostOnEnterBoard", params: { targets: "allies", targetZone: "any", targetType: "Aéreo", stats: { attack: 2 } } }],
+  56: [{ template: "damageDealt",  params: { percent: 250, condition: "isAquatic" } }],
+  58: [{ template: "allyAura", params: { zone: "battlefield", targets: ["Utahraptor", "Microraptor", "Oviraptor", "Gigantoraptor"], attack: 2, health: 2 } }], // Megaraptor
   59: [{ template: "allyAura", params: { zone: "battlefield", targets: ["Ichthyosaurus"], attack: 3, health: 3 } }],                           // Shastasaurus
+  60: [{ template: "laneSwap", params: { enemy: true } }],
+  61: [{ template: "laneSwap", params: { ally: true } }],
+  62: [{ template: "laneSwap", params: { ally: true, enemy: true } }],
+  63: [{ template: "damageDealt",  params: { percent: 100, condition: "isDesert" } }],
+  64: [{ template: "boostBeforeAttack", params: { condition: ["evenRound", "willAttack"], targets: "self", temporary: true, stats: { attack: 3, health: 2 } } }],
 };
 
 // ---------------------------------------------------------
@@ -426,7 +998,7 @@ function getAuraBonus(source, target, owner) {
 export function refreshAuras(owner, cause = null) {
 
     const events = [];
-    const board = [...owner.battlefield.filter(Boolean), ...owner.productionZone];
+    const board = [...owner.battlefield, ...owner.productionZone].filter(Boolean);
 
     for (const target of board) {
 
@@ -518,3 +1090,12 @@ export const getDamageTakenPercent = (creature, ctx) =>
 
 export const getAllyFlatReduction = (creature, ctx) =>
     sumPassiveHook(creature, "modifyAllyDamageFlat", ctx);
+
+export const getReflectDamage = (creature, ctx) =>
+    sumPassiveHook(creature, "modifyReflectDamage", ctx);
+
+export const ignoresBattlefield = (creature, ctx) =>
+    sumPassiveHook(creature, "modifyIgnoreBattlefield", ctx) > 0;
+
+export const hasAbilityTemplate = (creature, name) =>
+    (CREATURE_ABILITIES[creature.abilityID] ?? []).some(ability => ability.template === name);

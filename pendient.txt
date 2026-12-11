@@ -1,3 +1,4 @@
 -Hacer que la partida funcione en ambas direcciones de los jugadores (Local y Online).
 -Funcionamiento de habilidades.
---Arreglar al Direwolf y Hyaenodon.
+
+La habilidad 33 y 37: [{ template: "growthPerRound", params: { stat: "attack", zone: "battlefield", amount: 2 } }], no se ve visualmente el aumento en la animación, me gustaría que se representara el aumento en la animación y en la carta en el caso del 37, y en el caso del 33 también ver como al final del combate se va el aumento.

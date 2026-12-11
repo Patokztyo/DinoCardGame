@@ -42,12 +42,12 @@ export function createPlayer(id) {
         hand: [],
 
         battlefield: [null, null, null],
-        productionZone: [],
+        productionZone: [null, null, null],
         graveyard: [],
 
         toolbelt: [],
         tamingSlot: null,
-        tamingTarget: null,
+        tamingTargets: [null, null],
 
         hasAttackedThisTurn: false,
         hasPlacedCreature: false,

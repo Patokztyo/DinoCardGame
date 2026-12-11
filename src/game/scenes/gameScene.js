@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import { RESOURCE_LIMITS, hasEnoughResources } from "../resources.js";
-import { gameStart, craftPlayerItem, endPlayerTurn, startTaming, continueTaming, placeTamedCreature, placeFirstCreature, calculatePlayerDamage, getCreatureProduction } from "../setupGame.js";
+import { gameStart, craftPlayerItem, endPlayerTurn, startTaming, continueTaming, placeTamedCreature, placeFirstCreature, calculatePlayerDamage, getCreatureProduction, effectiveAttack, effectiveHealth, checkSacrificeAlly, sacrificeAlly } from "../setupGame.js";
+import { hasAbilityTemplate } from "../abilities.js";
 import { getDietFoodText, getFeedingCost, getToolAmmo } from "../taming.js";
 
 // Recursos que produce una carta, en el orden de creature.production.
@@ -53,6 +54,9 @@ export class GameScene extends Phaser.Scene {
         this.load.image("Ballesta", "/assets/tools/Crossbow.png");
         this.load.image("Rifle Largo", "/assets/tools/LongneckRifle.png");
         this.load.image("Picana Eléctrica", "/assets/tools/ElectricProd.png");
+        this.load.image("Espada", "/assets/tools/Sword.png");
+        this.load.image("Motosierra", "/assets/tools/Chainsaw.png");
+        this.load.image("Taladro", "/assets/tools/Mining_Drill.png");
         this.load.image("Salud", "/assets/attributes/Health.png");
         this.load.image("Ataque", "/assets/attributes/Damage.png");
         this.load.image("Dormir", "/assets/attributes/Torpor.png");
@@ -100,6 +104,13 @@ export class GameScene extends Phaser.Scene {
             // 3. Obtener los datos cargados.
             this.creatures = this.gameState.creatures;
             this.craftingItems = this.gameState.items;
+
+            this.input.on("pointerdown", (pointer, currentlyOver) => {
+                if (currentlyOver.length === 0) {
+                    this.clearHandSelection();
+                    this.cancelSacrificeMode();
+                }
+            });
 
             // 4. Registrar imágenes de criaturas.
             this.creatures.forEach(creature => {
@@ -274,28 +285,29 @@ export class GameScene extends Phaser.Scene {
             x - 80, y + 15, "Salud"
         ).setDisplaySize(30,30);
 
-        const healthText = this.add.text(
-            x - 55, y + 15,
-            `${creature.health}`,
-            {
-                fontSize: "20px",
-                color: "#ffffff"
-            }
-        ).setOrigin(0.5);
-
         const attackIcon = this.add.image(
             x + 55, y + 15, "Ataque"
         ).setDisplaySize(24,24);
 
-        const attackText = this.add.text(
-            x + 78, y + 15,
-            `${creature.attack}`,
+        const stats = this.getCreatureDisplayStats(creature);
+
+        const healthText = this.add.text(
+            x - 55, y + 15,
+            `${stats.health}`,
             {
                 fontSize: "20px",
-                color: "#ffffff"
+                color: statColor(stats.health, creature.baseHealth)
             }
         ).setOrigin(0.5);
 
+        const attackText = this.add.text(
+            x + 78, y + 15,
+            `${stats.attack}`,
+            {
+                fontSize: "20px",
+                color: statColor(stats.attack, creature.baseAttack)
+            }
+        ).setOrigin(0.5);
 
         //Mostrar imágen del tipo de dieta.
         let dietName = "";
@@ -374,7 +386,7 @@ export class GameScene extends Phaser.Scene {
         // Habilidad.
         const ability = creature.abilityText?.trim()
             ? creature.abilityText
-            : "Sin habilidad";
+            : "Sin habilidad.";
 
         const abilityText = this.add.text(
             x, y + 68,
@@ -441,7 +453,7 @@ export class GameScene extends Phaser.Scene {
         });
 
         // Agregar los elementos a una lista permite organizarlos después.
-        return this.add.container(0, 0, [
+        const card = this.add.container(0, 0, [
             frame,
             nameText,
             cardTypeText,
@@ -463,6 +475,11 @@ export class GameScene extends Phaser.Scene {
             abilityText,
             ...productionElements
         ]);
+
+        card.attackText = attackText;
+        card.healthText = healthText;
+
+        return card;
     }
 
     drawItemCard(item, x, y) {
@@ -510,7 +527,7 @@ export class GameScene extends Phaser.Scene {
             x, y - 135,
             item.name,
             {
-                fontSize: "22px",
+                fontSize: "20px",
                 color: "#ffffff",
                 fontStyle: "bold",
                 align: "center",
@@ -751,9 +768,8 @@ export class GameScene extends Phaser.Scene {
         ]);
     }
 
-    drawPlayerZonePanel(player, x, y, width, height, label, cards, cardType, visualKey, maxSlots) {
+    drawPlayerZonePanel(player, x, y, width, height, label, cards, cardType, visualKey, maxSlots, fixedSlots = false) {
 
-        // Eliminar el panel anterior si se necesita actualizar.
         if (player[visualKey]) {
             player[visualKey].destroy();
         }
@@ -761,16 +777,12 @@ export class GameScene extends Phaser.Scene {
         const panel = this.add.container(0, 0);
         player[visualKey] = panel;
 
-        // Fondo de la zona.
         const background = this.add.rectangle(
-            x, y,
-            width, height,
-            0x252a38
+            x, y, width, height, 0x252a38
         ).setStrokeStyle(1, 0x78839c);
 
         panel.add(background);
 
-        // Título de la zona.
         const title = this.add.text(
             x, y - height / 2 + 15,
             label,
@@ -785,39 +797,54 @@ export class GameScene extends Phaser.Scene {
 
         panel.add(title);
 
-        // Si no hay cartas, dejamos visible únicamente el panel.
+        const cardScale = 0.28;
+        const cardSpacing = maxSlots === 3 ? 78 : 65;
+        const isPlayer2 = player === this.player2;
+
+        // Posición X de una carta según su índice.
+        const slotX = (index, total) => {
+
+            if (!fixedSlots) {
+                // Compacto: centradas según cuántas hay.
+                return x + (index - (total - 1) / 2) * cardSpacing;
+            }
+
+            // Fijo: el rival se ve en espejo, igual que su Campo de Batalla.
+            const displaySlot = isPlayer2 ? maxSlots - 1 - index : index;
+            return x + (displaySlot - (maxSlots - 1) / 2) * cardSpacing;
+        };
+
+        // Marcos de los espacios (solo en zonas de espacios fijos).
+        if (fixedSlots) {
+            for (let i = 0; i < maxSlots; i++) {
+                panel.add(
+                    this.add.rectangle(slotX(i, maxSlots), y + 13, 62, 86, 0x343b4c, 0.35)
+                        .setStrokeStyle(1, 0x78839c, 0.5)
+                );
+            }
+        }
+
         if (!cards || cards.length === 0) {
             return panel;
         }
 
-        const cardScale = 0.28;
-        const cardSpacing = maxSlots === 3 ? 78 : 65;
-
-        // Centrar las cartas disponibles en la zona.
-        const totalCards = cards.length;
-
         cards.forEach((card, index) => {
 
-            const cardX = x + (
-                index - (totalCards - 1) / 2
-            ) * cardSpacing;
+            // Espacio vacío.
+            if (!card) {
+                return;
+            }
 
+            const cardX = slotX(index, cards.length);
             const cardY = y + 13;
 
-            let cardContainer;
-
-            if (cardType === "creature") {
-                cardContainer = this.drawCreatureCard(card, 0, 0);
-            } else {
-                cardContainer = this.drawItemCard(card, 0, 0);
-            }
+            const cardContainer = cardType === "creature"
+                ? this.drawCreatureCard(card, 0, 0)
+                : this.drawItemCard(card, 0, 0);
 
             cardContainer
                 .setScale(cardScale)
                 .setPosition(cardX, cardY);
-
-            // Las cartas del Jugador 2 se muestran reveladas,
-            // pero giradas 180 grados.
 
             if (cardType === "creature") {
                 cardContainer.creatureRef = card;
@@ -827,10 +854,8 @@ export class GameScene extends Phaser.Scene {
 
             this.enableCardPreview(cardContainer, card, cardType);
 
-            if (player === this.player2) {
-                cardContainer.setRotation(
-                    Phaser.Math.DegToRad(180)
-                );
+            if (isPlayer2) {
+                cardContainer.setRotation(Phaser.Math.DegToRad(180));
             }
 
             panel.add(cardContainer);
@@ -843,13 +868,9 @@ export class GameScene extends Phaser.Scene {
 
         // Jugador 1.
         this.drawPlayerZonePanel(
-            this.player1,
-            800, 635, 283, 130,
-            "ZONA DE PRODUCCIÓN",
-            this.player1.productionZone,
-            "creature",
-            "productionZoneVisual",
-            3
+            this.player1, 800, 635, 283, 130,
+            "ZONA DE PRODUCCIÓN", this.player1.productionZone,
+            "creature", "productionZoneVisual", 3, true
         );
 
         this.drawPlayerZonePanel(
@@ -874,13 +895,9 @@ export class GameScene extends Phaser.Scene {
 
         // Jugador 2.
         this.drawPlayerZonePanel(
-            this.player2,
-            800, 265, 283, 130,
-            "ZONA DE PRODUCCIÓN",
-            this.player2.productionZone,
-            "creature",
-            "productionZoneVisual",
-            3
+            this.player2, 800, 265, 283, 130,
+            "ZONA DE PRODUCCIÓN", this.player2.productionZone,
+            "creature", "productionZoneVisual", 3, true
         );
 
         this.drawPlayerZonePanel(
@@ -917,6 +934,9 @@ export class GameScene extends Phaser.Scene {
         // Daño de respuesta de cada jugador (cambia al fabricar o romperse herramientas).
         this.player1DamageText?.setText(calculatePlayerDamage(this.player1));
         this.player2DamageText?.setText(calculatePlayerDamage(this.player2));
+
+        this.drawFreeCardReminder();
+        this.drawActiveAbilityMarkers();
     }
 
     // Dibujar la criatura que se está domesticando junto al
@@ -927,7 +947,7 @@ export class GameScene extends Phaser.Scene {
             player.tamingTargetVisual.destroy();
         }
 
-        // Si la carta pendiente estaba seleccionada, se va a redibujar.
+        // Si la carta seleccionada estaba en domesticación, se va a redibujar.
         if (
             player === this.player1 &&
             this.selectedHandCard?.source === "taming"
@@ -939,65 +959,67 @@ export class GameScene extends Phaser.Scene {
         const container = this.add.container(0, 0).setDepth(10);
         player.tamingTargetVisual = container;
 
-        const creature = player.tamingTarget;
-
-        if (!creature) {
-            return container;
-        }
-
         const isPlayer2 = player === this.player2;
-
-        const card = this.drawCreatureCard(creature, 0, 0);
-
-        card
-            .setScale(0.28)
-            .setPosition(x, y);
-
-        if (isPlayer2) {
-            card.setRotation(Phaser.Math.DegToRad(180));
-        }
-
-        const progress = creature.torporProgress ?? 0;
-
-        let status;
-        let statusColor = "#facc15";
-
-        if (creature.isTamed) {
-            status = "¡DOMESTICADO!\nColócalo en el tablero";
-            statusColor = "#7CFC90";
-        } else if (creature.isAsleep) {
-            status = `DORMIDO\nNecesita ${getFeedingCost(creature)} de ${getDietFoodText(creature)}`;
-        } else {
-            status = `DURMIENDO\nDormir ${progress}/${creature.torpor}`;
-        }
-
-        const label = this.add.text(
-            x, isPlayer2 ? y - 58 : y + 58,
-            status,
-            {
-                fontSize: "10px",
-                color: statusColor,
-                fontStyle: "bold",
-                align: "center"
-            }
-        ).setOrigin(0.5);
-
-        container.add(label);
-        container.add(card);
-
-        if (isPlayer2) {
-            this.enableCardPreview(card, creature, "creature");
-            return container;
-        }
-
-        // La carta del Jugador 1 se puede arrastrar o seleccionar
-        // igual que las de la mano para continuar la domesticación.
-        card.home = { x, y, rotation: 0, scale: 0.28 };
-        card.source = "taming";
-        card.creature = creature;
-
+        const spacing = 72;
         const canPlay = this.gameState.currentPlayer === this.player1;
-        this.makeHandCardInteractive(card, canPlay);
+
+        player.tamingTargets.forEach((creature, index) => {
+
+            if (!creature) {
+                return;
+            }
+
+            const cardX = isPlayer2 ? x - index * spacing : x + index * spacing;
+
+            const card = this.drawCreatureCard(creature, 0, 0);
+
+            card.setScale(0.28).setPosition(cardX, y);
+
+            if (isPlayer2) {
+                card.setRotation(Phaser.Math.DegToRad(180));
+            }
+
+            const progress = creature.torporProgress ?? 0;
+
+            let status;
+            let statusColor = "#facc15";
+
+            if (creature.isTamed) {
+                status = "¡DOMESTICADO!\nColócalo";
+                statusColor = "#7CFC90";
+            } else if (creature.isAsleep) {
+                status = `DORMIDO\nNecesita ${getFeedingCost(creature)} de ${getDietFoodText(creature)}`;
+            } else {
+                status = `DURMIENDO\nDormir ${progress}/${creature.torpor}`;
+            }
+
+            const label = this.add.text(
+                cardX, isPlayer2 ? y - 58 : y + 58,
+                status,
+                {
+                    fontSize: "10px",
+                    color: statusColor,
+                    fontStyle: "bold",
+                    align: "center",
+                    wordWrap: { width: 68 }
+                }
+            ).setOrigin(0.5);
+
+            container.add(label);
+            container.add(card);
+
+            if (isPlayer2) {
+                this.enableCardPreview(card, creature, "creature");
+                return;
+            }
+
+            // Se pueden arrastrar o seleccionar como las de la mano.
+            card.home = { x: cardX, y, rotation: 0, scale: 0.28 };
+            card.source = "taming";
+            card.creature = creature;
+
+            this.makeHandCardInteractive(card, canPlay);
+        });
 
         return container;
     }
@@ -1190,6 +1212,29 @@ export class GameScene extends Phaser.Scene {
 
         popup.add(title);
 
+        // Carta del objeto bajo el cursor (la munición no tiene carta).
+        let previewCard = null;
+
+        const showItemPreview = (item) => {
+            previewCard?.destroy();
+            previewCard = null;
+
+            if (item.type === 2) {
+                return;
+            }
+
+            previewCard = this.drawItemCard(item, 0, 0)
+                .setScale(0.9)
+                .setPosition(392, -60);
+
+            popup.add(previewCard);
+        };
+
+        const hideItemPreview = () => {
+            previewCard?.destroy();
+            previewCard = null;
+        };
+
         if (!this.craftingItems || this.craftingItems.length === 0) {
 
             const loadingText = this.add.text(
@@ -1233,6 +1278,9 @@ export class GameScene extends Phaser.Scene {
                 ).setInteractive({ useHandCursor: true });
 
                 popup.add(rowBackground);
+
+                rowBackground.on("pointerover", () => showItemPreview(item));
+                rowBackground.on("pointerout", hideItemPreview);
 
                 // Imagen del objeto.
                 const imageKey = this.textures.exists(item.name)
@@ -2205,6 +2253,8 @@ export class GameScene extends Phaser.Scene {
         this.cardPreview = null;
         this.floatingMessage = null;
         this.selectedHandCard = null;
+        this.sacrificeMode = null;
+        this.activeMarkers = null;
         this.draggedCard = null;
         this.dropZones = null;
     }
@@ -2355,12 +2405,12 @@ export class GameScene extends Phaser.Scene {
                 x: 1150, y: 635,
                 width: 283, height: 130
             },
-            {
+            ...[0, 1, 2].map(i => ({
                 zone: "productionZone",
-                slotIndex: null,
-                x: 800, y: 635,
-                width: 283, height: 130
-            },
+                slotIndex: i,
+                x: 800 + (i - 1) * 78, y: 635,
+                width: 74, height: 105
+            })),
             ...[0, 1, 2].map(i => ({
                 zone: "battlefield",
                 slotIndex: i,
@@ -2397,14 +2447,10 @@ export class GameScene extends Phaser.Scene {
             return false;
         }
 
-        const pending = this.player1.tamingTarget;
-
-        // Espacio de Domesticación: cartas de la mano (si está libre)
-        // o la criatura pendiente que aún no está domesticada.
         if (dropZone.zone === "tamingSlot") {
             return card.source === "hand"
-                ? !pending
-                : !pending?.isTamed;
+                ? this.player1.tamingTargets.includes(null)   // hay un espacio libre
+                : !card.creature?.isTamed;                    // seguir domando esa criatura
         }
 
         // El tablero acepta criaturas domesticadas o, si aún no has
@@ -2417,7 +2463,18 @@ export class GameScene extends Phaser.Scene {
             return false;
         }
 
-        return !this.player1.battlefield[dropZone.slotIndex];
+        return !this.player1[dropZone.zone][dropZone.slotIndex];
+    }
+
+    // Saca una carta de su zona y la pone por encima de todo el tablero.
+    liftCard(card) {
+
+        if (card.parentContainer) {
+            card.parentContainer.remove(card);
+            this.add.existing(card);
+        }
+
+        card.setDepth(2550);
     }
 
     updateDropZoneHighlights(active) {
@@ -2463,14 +2520,15 @@ export class GameScene extends Phaser.Scene {
 
             result = card.source === "hand"
                 ? startTaming(this.gameState, card.handIndex)
-                : continueTaming(this.gameState);
+                : continueTaming(this.gameState, card.creature);
 
         } else if (card.source === "taming") {
 
             result = placeTamedCreature(
                 this.gameState,
                 dropZone.zone,
-                dropZone.slotIndex
+                dropZone.slotIndex,
+                card.creature
             );
 
         } else {
@@ -2524,18 +2582,35 @@ export class GameScene extends Phaser.Scene {
         return null;
     }
 
-    // "+N" flotante sobre cada carta cuyas estadísticas cambiaron.
+    // "+N" flotante sobre cada carta cuyas estadísticas cambiaron,
+    // y recursos ganados al colocarse una criatura.
     showStatEvents(events = []) {
 
         for (const event of events) {
 
-            if (event.type !== "stats") {
-                continue;
-            }
-
             const position = this.findCreaturePosition(event.creature);
 
             if (!position) {
+                continue;
+            }
+
+            if (event.type === "production") {
+
+                const resources = (event.gains ?? [])
+                    .map(gain => ({
+                        image: PRODUCTION_RESOURCES.find(([key]) => key === gain.resource)?.[1],
+                        amount: gain.amount
+                    }))
+                    .filter(resource => resource.image);
+
+                if (resources.length > 0) {
+                    this.showProductionPopup({ ...position, resources });
+                }
+
+                continue;
+            }
+
+            if (event.type !== "stats") {
                 continue;
             }
 
@@ -2561,6 +2636,7 @@ export class GameScene extends Phaser.Scene {
             .filter(([stat]) => event.changes[stat])
             .forEach(([stat, icon], index) => {
                 this.showStatChange(base.x, base.y - index * 26, event.changes[stat], icon);
+                this.bumpCardStat(snapshot, event.creature, stat, event.changes[stat]);
             });
     }
 
@@ -2710,6 +2786,66 @@ export class GameScene extends Phaser.Scene {
         return container;
     }
 
+    // Aviso mientras el jugador aún puede colocar una criatura común sin domesticar.
+    drawFreeCardReminder() {
+
+        if (this.freeCardReminder?.active) {
+            this.freeCardReminder.destroy();
+        }
+
+        this.freeCardReminder = null;
+
+        const player = this.player1;
+
+        const available =
+            !player.hasPlacedCreature &&
+            player.hand.some(creature => creature.rarity === 0);
+
+        if (!available) {
+            return;
+        }
+
+        const x = 400;
+        const y = 770;
+
+        const background = this.add.rectangle(
+            x, y, 150, 56, 0x252a38
+        ).setStrokeStyle(2, 0x7CFC90);
+
+        const title = this.add.text(
+            x, y,
+            "CARTA COMÚN GRATIS\nDISPONIBLE",
+            {
+                fontSize: "12px",
+                color: "#7CFC90",
+                fontStyle: "bold",
+                align: "center"
+            }
+        ).setOrigin(0.5);
+
+        // const hint = this.add.text(
+        //     x, y + 18,
+        //     "Sin domesticar",
+        //     {
+        //         fontSize: "10px",
+        //         color: "#cbd5e1",
+        //         align: "center"
+        //     }
+        // ).setOrigin(0.5);
+
+        const reminder = this.add.container(0, 0, [background, title]);
+        this.freeCardReminder = reminder;
+
+        // Pulso suave para que llame la atención sin molestar.
+        this.tweens.add({
+            targets: background,
+            alpha: { from: 1, to: 0.55 },
+            duration: 900,
+            yoyo: true,
+            repeat: -1
+        });
+    }
+
     // Botón rápido para fabricar un objeto. Muestra su costo
     // (en rojo lo que no alcanza). Si blockedMessage tiene texto,
     // el botón no fabrica y muestra ese aviso.
@@ -2852,6 +2988,8 @@ export class GameScene extends Phaser.Scene {
             return;
         }
 
+        this.cancelSacrificeMode();
+
         // Cerrar ventanas que dependen del jugador activo.
         if (this.toolReplacementPopup) {
             this.toolReplacementPopup.destroy();
@@ -2872,7 +3010,7 @@ export class GameScene extends Phaser.Scene {
         // Guardar el estado visual del tablero ANTES de resolver la ronda.
         const snapshot = this.captureCombatSnapshot();
 
-        const { combatResult, roundEndResult, roundEnded, gameOver, winner } = endPlayerTurn(this.gameState);
+        const { combatResult, roundEndResult, roundResult, roundEnded, gameOver, winner } = endPlayerTurn(this.gameState);
 
         const finish = () => {
             this.combatAnimating = false;
@@ -2886,7 +3024,13 @@ export class GameScene extends Phaser.Scene {
             this.showTurnCurtain(() => this.playDrawAnimation());
         };
 
-        const hasProduction = roundEnded && snapshot.producers.length > 0;
+        // Producción extra de habilidades (ID 3).
+        const abilityProduction = (roundResult?.production ?? [])
+            .flatMap(entry => entry.abilityEvents ?? []);
+
+        const hasProduction = roundEnded &&
+            (snapshot.producers.length > 0 || abilityProduction.length > 0);
+        
         const hasCombat = combatResult?.success === true;
         const hasRoundEnd = roundEnded && roundEndResult && (
             roundEndResult.abilityEvents.length > 0 ||
@@ -3038,7 +3182,7 @@ export class GameScene extends Phaser.Scene {
     buildCombatEvents(result) {
 
         const byId = id => this.gameState.players.find(p => p.id === id);
-        const { attacks, counterattacks = [], retaliations = [] } = result;
+        const { attacks, counterattacks = [], retaliations = [], reflections = [] } = result;
 
         const used = new Set();
         const events = [];
@@ -3111,6 +3255,24 @@ export class GameScene extends Phaser.Scene {
                 if (reverse !== -1) {
                     used.add(reverse);
                     hits.push(attackHit(attacks[reverse]));
+                }
+            }
+
+            // Daño que el objetivo devuelve a quien lo atacó.
+            if (attack.targetType !== "player") {
+
+                const reflection = reflections.find(r =>
+                    r.defender === attack.target &&
+                    r.target === attack.attacker
+                );
+
+                if (reflection) {
+                    hits.push({
+                        from: { creature: reflection.defender },
+                        to: { creature: reflection.target },
+                        damage: reflection.damage,
+                        owner: byId(reflection.defenderPlayer)
+                    });
                 }
             }
 
@@ -3216,6 +3378,9 @@ export class GameScene extends Phaser.Scene {
     async playCombatAnimation(result, snapshot) {
 
         await this.showBanner("¡COMBATE!");
+
+        await this.playCostAbilities(result.abilityEvents ?? [], "onCombatStart", snapshot);
+        await this.playCostAbilities(result.abilityEvents ?? [], "onBeforeAttack", snapshot);
 
         const events = this.buildCombatEvents(result);
 
@@ -3336,6 +3501,12 @@ export class GameScene extends Phaser.Scene {
                 dying.map(d => this.playDefeat(d, snapshot, graveyardCount))
             );
 
+            this.showDeathBoosts(
+                result.abilityEvents ?? [],
+                dying.map(d => d.creature),
+                snapshot
+            );
+
             for (const event of (result.abilityEvents ?? [])) {
                 if (
                     event.type === "stats" && event.trigger === "aura" &&
@@ -3352,7 +3523,7 @@ export class GameScene extends Phaser.Scene {
                     ability.trigger === "onKill" &&
                     dying.some(d => d.creature === ability.victim)
                 ) {
-                    this.showAbilityGains(ability, snapshot);
+                    this.showAbilityEvent(ability, snapshot);
                 }
             }
         }
@@ -3360,6 +3531,32 @@ export class GameScene extends Phaser.Scene {
         if (!this.skipCombat) {
             await this.wait(300);
         }
+
+        // Las mejoras temporales se van al terminar el combate.
+        const expired = (result.abilityEvents ?? []).filter(
+            e => e.type === "stats" && e.trigger === "temporaryEnd"
+        );
+
+        if (expired.length > 0 && !this.skipCombat) {
+
+            for (const event of expired) {
+                this.showStatsEvent(event, snapshot);
+            }
+
+            await this.wait(900);
+        }
+
+        // Criaturas que evitaron caer.
+        for (const event of (result.abilityEvents ?? [])) {
+
+            if (event.type === "saved" && !this.skipCombat) {
+                this.showSavedEvent(event, snapshot);
+                await this.wait(700);
+            }
+        }
+
+        // Bonos pasivos que cambiaron durante el combate.
+        await this.playPassiveEvents(result.abilityEvents ?? [], snapshot);
 
         // Los objetos de la animación se destruyen al redibujar el tablero.
     }
@@ -3444,6 +3641,9 @@ export class GameScene extends Phaser.Scene {
                 if (card) {
                     this.flashRed(card.x, card.y, 62, 86);
                     impacts.push(this.shakeObject(card));
+
+                    // La Salud de la carta baja con el golpe.
+                    this.bumpCardStat(snapshot, hit.to.creature, "health", -hit.damage);
                 }
 
             } else {
@@ -3656,9 +3856,9 @@ export class GameScene extends Phaser.Scene {
         banner.destroy();
     }
 
-    async playProductionAnimation(snapshot) {
+    async playProductionAnimation(snapshot, abilityEvents = []) {
 
-        if (snapshot.producers.length === 0) {
+        if (snapshot.producers.length === 0 && abilityEvents.length === 0) {
             return;
         }
 
@@ -3671,6 +3871,17 @@ export class GameScene extends Phaser.Scene {
             }
 
             this.showProductionPopup(producer);
+            await this.wait(110);
+        }
+
+        // Producción extra de habilidades (cada dos rondas, etc.).
+        for (const event of abilityEvents) {
+
+            if (this.skipCombat) {
+                break;
+            }
+
+            this.showAbilityGains(event, snapshot);
             await this.wait(110);
         }
 
@@ -3807,10 +4018,31 @@ export class GameScene extends Phaser.Scene {
 
             if (base) {
                 this.showStatChange(base.x, base.y, ability.amount, "Salud");
+                this.bumpCardStat(snapshot, ability.creature, "health", ability.amount);
             }
         }
 
         await this.wait(1000);
+
+        await this.playCostAbilities(events, "onRoundEnd", snapshot);
+
+        const swapEvents = events.filter(event => event.type === "swap");
+
+        if (swapEvents.length > 0) {
+            await this.showBanner("INTERCAMBIO");
+        }
+
+        for (const event of swapEvents) {
+
+            await this.playSwapAnimation(event, snapshot);
+
+            // Cambios de aura provocados por el intercambio (Megaraptor, etc.).
+            for (const aura of events) {
+                if (aura.type === "stats" && aura.trigger === "aura" && aura.cause === event.creature) {
+                    this.showStatsEvent(aura, snapshot);
+                }
+            }
+        }
 
         // El cementerio ya incluye estas bajas: partir de la cuenta anterior.
         const graveyardCount = new Map(
@@ -3820,6 +4052,14 @@ export class GameScene extends Phaser.Scene {
                     defeated.filter(d => d.playerId === player.id).length
             ])
         );
+
+        for (const event of events) {
+
+            if (event.type === "saved" && !this.skipCombat) {
+                this.showSavedEvent(event, snapshot);
+                await this.wait(700);
+            }
+        }
 
         for (const defeat of defeated) {
 
@@ -3831,12 +4071,106 @@ export class GameScene extends Phaser.Scene {
 
             await this.playDefeat(defeat, snapshot, graveyardCount);
 
+            this.showDeathBoosts(events, [defeat.creature], snapshot);
+
             for (const event of events) {
                 if (event.type === "stats" && event.trigger === "aura" && event.cause === defeat.creature) {
                     this.showStatsEvent(event, snapshot);
                 }
             }
         }
+
+        await this.playPassiveEvents(events, snapshot);
+    }
+
+    // Ataque y Salud que debe mostrar una carta (con bonos pasivos y temporales).
+    getCreatureDisplayStats(creature) {
+
+        const owner = this.gameState?.players.find(player =>
+            player.battlefield.includes(creature) ||
+            player.productionZone.includes(creature)
+        );
+
+        // Fuera del tablero (mano, domesticación) no hay bonos que sumar.
+        if (!owner) {
+            return { attack: creature.attack, health: creature.health };
+        }
+
+        return {
+            attack: effectiveAttack(creature, owner),
+            health: effectiveHealth(creature, owner)
+        };
+    }
+
+    // Cambia el número que muestra una carta durante las animaciones.
+    bumpCardStat(snapshot, creature, stat, amount) {
+
+        const card = snapshot.cards.get(creature);
+        const text = stat === "attack" ? card?.attackText : card?.healthText;
+
+        if (!text?.active) {
+            return;
+        }
+
+        let value = Number(text.text) + amount;
+
+        // La Salud no se muestra por debajo de 0.
+        if (stat === "health") {
+            value = Math.max(0, value);
+        }
+
+        const base = stat === "attack" ? creature.baseAttack : creature.baseHealth;
+
+        text.setText(String(value));
+        text.setColor(
+            base == null || value === base ? "#ffffff" : value > base ? "#7CFC90" : "#ff7777"
+        );
+
+        // Pequeño pulso para que se note el cambio.
+        this.tweens.add({ targets: text, scale: 1.5, duration: 150, yoyo: true });
+    }
+
+    // Las dos cartas de cada carril se cruzan de lugar.
+    async playSwapAnimation(event, snapshot) {
+
+        const moves = [];
+
+        for (const swap of event.swaps) {
+
+            const { nowInBattlefield, nowInProduction } = swap;
+
+            const cardUp = snapshot.cards.get(nowInBattlefield);      // antes estaba en Producción
+            const cardDown = snapshot.cards.get(nowInProduction);     // antes estaba en Batalla
+            const fromProduction = snapshot.base.get(nowInBattlefield);
+            const fromBattlefield = snapshot.base.get(nowInProduction);
+
+            if (!cardUp || !cardDown || !fromProduction || !fromBattlefield) {
+                continue;
+            }
+
+            this.liftCard(cardUp);
+            this.liftCard(cardDown);
+
+            const duration = this.skipCombat ? 0 : 600;
+
+            moves.push(
+                this.tweenAsync({
+                    targets: cardUp, x: fromBattlefield.x, y: fromBattlefield.y,
+                    duration, ease: "Cubic.easeInOut"
+                }),
+                this.tweenAsync({
+                    targets: cardDown, x: fromProduction.x, y: fromProduction.y,
+                    duration, ease: "Cubic.easeInOut"
+                })
+            );
+
+            // Las siguientes animaciones parten de las nuevas posiciones.
+            snapshot.base.set(nowInBattlefield, { ...fromProduction, x: fromBattlefield.x, y: fromBattlefield.y });
+            snapshot.base.set(nowInProduction, { ...fromBattlefield, x: fromProduction.x, y: fromProduction.y });
+        }
+
+        await Promise.all(moves);
+        await this.wait(300);
     }
 
     // Mostrar los recursos ganados por una habilidad sobre su criatura.
@@ -3862,10 +4196,386 @@ export class GameScene extends Phaser.Scene {
         this.showProductionPopup({ x: base.x, y: base.y, resources });
         this.refreshResourcesPanels();
     }
+
+    // Un evento de habilidad: estadísticas o recursos.
+    showAbilityEvent(event, snapshot) {
+
+        if (event.type === "stats") {
+            this.showStatsEvent(event, snapshot);
+        } else {
+            this.showAbilityGains(event, snapshot);
+        }
+    }
+
+    // Mejoras a las aliadas cuando una criatura se debilita (ID 54).
+    // dyingCreatures: las que acaban de caer.
+    showDeathBoosts(events, dyingCreatures, snapshot) {
+
+        for (const event of events) {
+
+            if (
+                event.type === "stats" &&
+                event.trigger === "onDeath" &&
+                dyingCreatures.includes(event.source)
+            ) {
+                this.showStatsEvent(event, snapshot);
+            }
+        }
+    }
+
+    // Recursos que gasta una habilidad: "-N" rojo con el ícono del recurso.
+    showAbilitySpend(event, snapshot) {
+
+        const base = snapshot.base.get(event.creature);
+
+        if (!base) {
+            return;
+        }
+
+        event.spent.forEach(({ resource, amount }, index) => {
+
+            const image = PRODUCTION_RESOURCES.find(([key]) => key === resource)?.[1];
+
+            if (image) {
+                this.showStatChange(base.x, base.y - index * 26, -amount, image);
+            }
+        });
+
+        this.refreshResourcesPanels();
+    }
+
+    // Cambios pasivos (crecimiento por ronda, ser la de mayor Rareza, etc.).
+    async playPassiveEvents(events, snapshot) {
+
+        const passive = events.filter(e => e.type === "stats" && e.trigger === "passive");
+
+        if (passive.length === 0 || this.skipCombat) {
+            return;
+        }
+
+        for (const event of passive) {
+            this.showStatsEvent(event, snapshot);
+        }
+
+        await this.wait(900);
+    }
+
+    // Una criatura evitó caer al Cementerio.
+    showSavedEvent(event, snapshot) {
+
+        const base = snapshot.base.get(event.creature);
+        const card = snapshot.cards.get(event.creature);
+
+        if (!base) {
+            return;
+        }
+
+        // La carta vuelve a mostrar su Salud.
+        if (card?.healthText?.active) {
+            card.healthText
+                .setText(String(this.getCreatureDisplayStats(event.creature).health))
+                .setColor("#ffffff");
+
+            this.tweens.add({ targets: card.healthText, scale: 1.5, duration: 150, yoyo: true });
+        }
+
+        const text = this.add.text(base.x, base.y - 52, "¡RESISTE!", {
+            fontSize: "16px",
+            color: "#facc15",
+            fontStyle: "bold",
+            stroke: "#000000",
+            strokeThickness: 2
+        }).setOrigin(0.5).setDepth(2560);
+
+        this.tweens.add({
+            targets: text,
+            y: base.y - 90,
+            alpha: 0,
+            delay: 700,
+            duration: 600,
+            onComplete: () => text.destroy()
+        });
+    }
+
+    // Habilidades con o sin costo: primero se ve el gasto (si lo hay) y después las mejoras.
+    async playCostAbilities(events, trigger, snapshot) {
+
+        const related = events.filter(event =>
+            event.trigger === trigger &&
+            (event.type === "spend" || event.type === "stats") &&
+            event.source
+        );
+
+        const sources = [...new Set(related.map(event => event.source))];
+
+        for (const source of sources) {
+
+            const group = related.filter(event => event.source === source);
+
+            for (const spend of group.filter(event => event.type === "spend")) {
+                this.showAbilitySpend(spend, snapshot);
+                await this.wait(450);
+            }
+
+            for (const stats of group.filter(event => event.type === "stats")) {
+                this.showStatsEvent(stats, snapshot);
+            }
+
+            await this.wait(800);
+        }
+    }
     
     // --------------------------------------------------
     // FIN DE LA PARTIDA
     // --------------------------------------------------
+
+        // --------------------------------------------------
+    // HABILIDAD ACTIVA: ENVIAR UN ALIADO AL CEMENTERIO (ID 12)
+    // --------------------------------------------------
+
+    // Marco verde pulsante en las criaturas que pueden usar su habilidad ahora.
+    drawActiveAbilityMarkers() {
+
+        if (this.activeMarkers?.active) {
+            this.activeMarkers.destroy();
+        }
+
+        const markers = this.add.container(0, 0).setDepth(20);
+        this.activeMarkers = markers;
+
+        if (this.combatAnimating) {
+            return;
+        }
+
+        for (const key of ["battlefieldVisual", "productionZoneVisual"]) {
+            for (const card of this.player1[key]?.list ?? []) {
+
+                if (!card.creatureRef || checkSacrificeAlly(this.gameState, card.creatureRef) !== null) {
+                    continue;
+                }
+
+                const frame = this.add.rectangle(card.x, card.y, 66, 90)
+                    .setStrokeStyle(2, 0x7CFC90);
+
+                markers.add(frame);
+
+                this.tweens.add({
+                    targets: frame,
+                    alpha: { from: 1, to: 0.3 },
+                    duration: 800,
+                    yoyo: true,
+                    repeat: -1
+                });
+            }
+        }
+    }
+
+    // Clic izquierdo en una criatura del tablero.
+    handleBoardCreatureClick(creature) {
+
+        if (this.combatAnimating || this.gameState.gameOver) {
+            return;
+        }
+
+        const player = this.player1;
+
+        const isOwn =
+            player.battlefield.includes(creature) ||
+            player.productionZone.includes(creature);
+
+        // Ya se está eligiendo a quién enviar.
+        if (this.sacrificeMode) {
+
+            if (creature === this.sacrificeMode.carrier) {
+                this.cancelSacrificeMode();
+                return;
+            }
+
+            if (!isOwn) {
+                this.showFloatingMessage("Elige a un aliado tuyo.", "#ff7777");
+                return;
+            }
+
+            this.confirmSacrifice(this.sacrificeMode.carrier, creature);
+            return;
+        }
+
+        if (!isOwn || !hasAbilityTemplate(creature, "sacrificeAlly")) {
+            return;
+        }
+
+        const blocked = checkSacrificeAlly(this.gameState, creature);
+
+        if (blocked) {
+            this.showFloatingMessage(blocked, "#ff7777");
+            return;
+        }
+
+        this.startSacrificeMode(creature);
+    }
+
+    startSacrificeMode(carrier) {
+
+        this.clearHandSelection();
+        this.cancelSacrificeMode();
+
+        const marks = [];
+
+        for (const key of ["battlefieldVisual", "productionZoneVisual"]) {
+            for (const card of this.player1[key]?.list ?? []) {
+
+                if (!card.creatureRef) {
+                    continue;
+                }
+
+                const isCarrier = card.creatureRef === carrier;
+                const color = isCarrier ? 0x7CFC90 : 0xff5555;
+
+                marks.push(
+                    this.add.rectangle(card.x, card.y, 66, 90, color, 0.15)
+                        .setStrokeStyle(2, color)
+                        .setDepth(20)
+                );
+            }
+        }
+
+        const hint = this.add.text(
+            800, 450,
+            "Elige un aliado para enviarlo al Cementerio · clic en el vacío para cancelar",
+            {
+                fontSize: "13px",
+                color: "#facc15",
+                backgroundColor: "#171923",
+                padding: { x: 10, y: 5 }
+            }
+        ).setOrigin(0.5).setDepth(200);
+
+        this.sacrificeMode = { carrier, marks, hint };
+    }
+
+    cancelSacrificeMode() {
+
+        if (!this.sacrificeMode) {
+            return;
+        }
+
+        this.sacrificeMode.marks.forEach(mark => mark.destroy());
+        this.sacrificeMode.hint.destroy();
+        this.sacrificeMode = null;
+    }
+
+    // Confirmación: enviar una carta al Cementerio no se puede deshacer.
+    confirmSacrifice(carrier, target) {
+
+        const popup = this.add.container(800, 450).setDepth(1200);
+
+        const overlay = this.add.rectangle(0, 0, 1600, 900, 0x000000, 0.55).setInteractive();
+
+        const box = this.add.rectangle(0, 0, 440, 170, 0x171923, 0.98)
+            .setStrokeStyle(2, 0x78839c)
+            .setInteractive();
+
+        const text = this.add.text(
+            0, -35,
+            `¿Enviar a ${target.name} al Cementerio?\nSe activará la habilidad de ${carrier.name}.\nNo se puede deshacer.`,
+            {
+                fontSize: "15px",
+                color: "#ffffff",
+                align: "center",
+                wordWrap: { width: 400 }
+            }
+        ).setOrigin(0.5);
+
+        popup.add([overlay, box, text]);
+
+        const addButton = (x, label, color, action) => {
+
+            const background = this.add.rectangle(x, 50, 150, 40, 0x343b4c)
+                .setStrokeStyle(2, color)
+                .setInteractive({ useHandCursor: true });
+
+            const caption = this.add.text(x, 50, label, {
+                fontSize: "15px",
+                color: "#ffffff",
+                fontStyle: "bold"
+            }).setOrigin(0.5);
+
+            background.on("pointerdown", action);
+            popup.add([background, caption]);
+        };
+
+        addButton(-85, "CONFIRMAR", 0x7CFC90, () => {
+            popup.destroy();
+            this.performSacrifice(carrier, target);
+        });
+
+        addButton(85, "CANCELAR", 0xff7777, () => popup.destroy());
+    }
+
+    async performSacrifice(carrier, target) {
+
+        const owner = this.player1;
+
+        // Estado visual ANTES de cambiar la lógica (mismo patrón que el combate).
+        const snapshot = this.captureCombatSnapshot();
+        const result = sacrificeAlly(this.gameState, carrier, target);
+
+        if (!result.success) {
+            this.showFloatingMessage(result.message, "#ff7777");
+            return;
+        }
+
+        this.cancelSacrificeMode();
+
+        if (this.activeMarkers?.active) {
+            this.activeMarkers.destroy();
+        }
+
+        this.beginAnimationLayer();
+
+        try {
+
+            const events = result.abilityEvents;
+
+            // Lo que produce al caer ("al retirarse").
+            for (const event of events) {
+                if (event.trigger === "onDeath" && event.creature === target) {
+                    this.showAbilityGains(event, snapshot);
+                }
+            }
+
+            const graveyardCount = new Map([[owner, owner.graveyard.length - 1]]);
+
+            await this.playDefeat(
+                { playerId: owner.id, creature: target, zone: result.zone },
+                snapshot,
+                graveyardCount
+            );
+
+            this.showDeathBoosts(events, [target], snapshot);
+
+            // Auras que cambian al caer, y después la mejora de la portadora.
+            for (const event of events) {
+                if (event.type === "stats" && event.trigger === "aura") {
+                    this.showStatsEvent(event, snapshot);
+                }
+            }
+
+            for (const event of events) {
+                if (event.type === "stats" && event.trigger === "onActivate") {
+                    this.showStatsEvent(event, snapshot);
+                }
+            }
+
+            await this.wait(900);
+
+        } catch (error) {
+            console.error("Error en la animación:", error);
+        } finally {
+            this.combatAnimating = false;
+            this.buildBoard();
+        }
+    }
 
     showVictoryScreen(winner) {
         this.handContainer?.setVisible(false);
@@ -3963,6 +4673,16 @@ export class GameScene extends Phaser.Scene {
                 this.showCardPreview(cardData, cardType);
             }
         });
+
+        // Clic izquierdo en una criatura: habilidades activas (ID 12).
+        if (cardType === "creature") {
+            cardContainer.on("pointerup", (pointer) => {
+                if (pointer.rightButtonReleased()) {
+                    return;
+                }
+                this.handleBoardCreatureClick(cardData);
+            });
+        }
     }
 
     showCardPreview(cardData, cardType) {

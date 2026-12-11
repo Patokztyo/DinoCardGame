@@ -14,6 +14,22 @@ const raritySpeciesLimit = {
     4: 2  // Legendario
 };
 
+// const rarityDistribution = {
+//     0: 20, // Común
+//     1: 16, // Poco Común
+//     2: 12,  // Raro
+//     3: 8,  // Épico
+//     4: 4   // Legendario
+// };
+
+// const raritySpeciesLimit = {
+//     0: 5, // Común
+//     1: 4, // Poco Común
+//     2: 4, // Raro
+//     3: 4, // Épico
+//     4: 2  // Legendario
+// };
+
 const resourceNames = [
     "Madera",
     "Piedra",
