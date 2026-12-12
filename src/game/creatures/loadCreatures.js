@@ -5,7 +5,7 @@ export async function loadCreatures() {
 
     // 1. Leer el archivo CSV.
     const response = await fetch(
-        "/src/creatures/creatureData.csv"
+        "/creatures/creatureData.csv"
     );
 
     if (!response.ok) {

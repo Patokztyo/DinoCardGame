@@ -16,6 +16,14 @@ const PRODUCTION_RESOURCES = [
     ["egg", "Huevo"]
 ];
 
+// Imagen y color de cada estado alterado.
+const STATUS_VISUALS = {
+    burn:   { image: "Quemadura",    label: "Quemadura", color: "#ff8a3d" },
+    poison: { image: "Veneno",       label: "Veneno",    color: "#a3e635" },
+    stun:   { image: "Aturdimiento", label: "Aturdido",  color: "#facc15" },
+    freeze: { image: "Congelación",  label: "Congelado", color: "#7dd3fc" }
+};
+
 export class GameScene extends Phaser.Scene {
 
     constructor() {
@@ -79,9 +87,15 @@ export class GameScene extends Phaser.Scene {
         this.load.image("Montaña", "/assets/backgrounds/Montaña.jpg");
         this.load.image("Desierto", "/assets/backgrounds/Desierto.jpg");
         this.load.image("Secuoyas", "/assets/backgrounds/Secuoyas.jpg");
+        this.load.image("Book", "/assets/backgrounds/Book.png");
         this.load.image("Desconocido", "/assets/misc/Question.png");
+        this.load.image("Botón Cerrar", "/assets/misc/CloseButton.png");
         this.load.image("Fabricación", "/assets/misc/Crafting.png");
         this.load.image("Reverso Carta", "/assets/misc/ReverseCard.png");
+        this.load.image("Aturdimiento", "/assets/statusEffects/Aturdimiento.png");
+        this.load.image("Congelación", "/assets/statusEffects/Congelación.png");
+        this.load.image("Quemadura", "/assets/statusEffects/Quemadura.png");
+        this.load.image("Veneno", "/assets/statusEffects/Veneno.png");
     }
 
     async create() {
@@ -452,6 +466,8 @@ export class GameScene extends Phaser.Scene {
             productionElements.push(resourceImage, resourceAmount);
         });
 
+        const statusElements = this.createStatusIcons(creature, x, y);
+
         // Agregar los elementos a una lista permite organizarlos después.
         const card = this.add.container(0, 0, [
             frame,
@@ -473,7 +489,8 @@ export class GameScene extends Phaser.Scene {
             dietBackground,
             dietIcon,
             abilityText,
-            ...productionElements
+            ...productionElements,
+            ...statusElements
         ]);
 
         card.attackText = attackText;
@@ -1190,27 +1207,20 @@ export class GameScene extends Phaser.Scene {
 
         popup.add(overlay);
 
-        const background = this.add.rectangle(
+        // const background = this.add.rectangle(
+        //     0, 0,
+        //     1000, 800,
+        //     0x171923,
+        //     0.98
+        // ).setStrokeStyle(2, 0x78839c)
+        // .setInteractive();
+
+        const background = this.add.image(
             0, 0,
-            1000, 800,
-            0x171923,
-            0.98
-        ).setStrokeStyle(2, 0x78839c)
-        .setInteractive();
+            "Book"
+        ).setDisplaySize(1100, 800).setInteractive();
 
         popup.add(background);
-
-        const title = this.add.text(
-            0, -315,
-            `${playerName} — MENÚ DE FABRICACIÓN`,
-            {
-                fontSize: "22px",
-                color: "#ffffff",
-                fontStyle: "bold"
-            }
-        ).setOrigin(0.5);
-
-        popup.add(title);
 
         // Carta del objeto bajo el cursor (la munición no tiene carta).
         let previewCard = null;
@@ -1224,8 +1234,8 @@ export class GameScene extends Phaser.Scene {
             }
 
             previewCard = this.drawItemCard(item, 0, 0)
-                .setScale(0.9)
-                .setPosition(392, -60);
+                .setScale(1.2)
+                .setPosition(230, 0);
 
             popup.add(previewCard);
         };
@@ -1266,14 +1276,14 @@ export class GameScene extends Phaser.Scene {
                 const column = Math.floor(index / 10);
                 const row = index % 10;
 
-                const x = column === 0 ? -295 : 45;
+                const x = (column === 0 ? -185 : 45) - 218;
                 const y = -260 + row * 60;
 
                 // Fondo interactivo de la fila.
                 const rowBackground = this.add.rectangle(
-                    x + 80, y,
-                    320, 52,
-                    0x343b4c,
+                    x + 55, y,
+                    220, 52,
+                    0x6D4723,
                     0.45
                 ).setInteractive({ useHandCursor: true });
 
@@ -1347,14 +1357,19 @@ export class GameScene extends Phaser.Scene {
         }
 
         // Botón para cerrar.
-        const closeButton = this.add.text(
-            0, 365,
-            "[ Cerrar ]",
-            {
-                fontSize: "16px",
-                color: "#ff9999"
-            }
-        ).setOrigin(0.5).setInteractive({ useHandCursor: true });
+        // const closeButton = this.add.text(
+        //     200, 250,
+        //     "[ Cerrar ]",
+        //     {
+        //         fontSize: "32px",
+        //         color: "#ff0000"
+        //     }
+        // ).setOrigin(0.5).setInteractive({ useHandCursor: true });
+
+        const closeButton = this.add.image(
+            230, 290,
+            "Botón Cerrar"
+        ).setDisplaySize(180, 60).setInteractive({ useHandCursor: true });
 
         closeButton.on("pointerdown", () => {
 
@@ -1611,14 +1626,19 @@ export class GameScene extends Phaser.Scene {
         });
 
         // Botón para cerrar.
-        const closeButton = this.add.text(
+        // const closeButton = this.add.text(
+        //     0, 185,
+        //     "[ Cerrar ]",
+        //     {
+        //         fontSize: "16px",
+        //         color: "#ff9999"
+        //     }
+        // ).setOrigin(0.5).setInteractive({ useHandCursor: true });
+
+        const closeButton = this.add.image(
             0, 185,
-            "[ Cerrar ]",
-            {
-                fontSize: "16px",
-                color: "#ff9999"
-            }
-        ).setOrigin(0.5).setInteractive({ useHandCursor: true });
+            "Botón Cerrar"
+        ).setDisplaySize(200, 72).setInteractive({ useHandCursor: true });
 
         closeButton.on("pointerdown", () => {
             popup.destroy();
@@ -3036,6 +3056,8 @@ export class GameScene extends Phaser.Scene {
             roundEndResult.abilityEvents.length > 0 ||
             roundEndResult.defeatedCreatures.length > 0
         );
+        const penalties = roundResult?.penalties ?? [];
+        const hasPenalty = penalties.length > 0;
 
         if (combatResult) {
             console.log(
@@ -3044,13 +3066,13 @@ export class GameScene extends Phaser.Scene {
             );
         }
 
-        if (hasProduction || hasCombat || hasRoundEnd) {
+        if (hasProduction || hasCombat || hasRoundEnd || hasPenalty) {
 
             this.beginAnimationLayer();
 
             (async () => {
                 if (hasProduction) {
-                    await this.playProductionAnimation(snapshot);
+                    await this.playProductionAnimation(snapshot, abilityProduction);
                 }
 
                 if (hasCombat) {
@@ -3060,6 +3082,10 @@ export class GameScene extends Phaser.Scene {
 
                 if (hasRoundEnd) {
                     await this.playRoundEndAnimation(roundEndResult, snapshot);
+                }
+
+                if (hasPenalty) {
+                    await this.playCardLossPenalty(penalties);
                 }
             })()
                 .catch(error => console.error("Error en la animación:", error))
@@ -3331,7 +3357,7 @@ export class GameScene extends Phaser.Scene {
             return;
         }
 
-        await this.showBanner("¡REFUERZOS!");
+        // await this.showBanner("¡REFUERZOS!");
 
         const movements = moved.map(({ playerId, creature, slot }) => {
 
@@ -3377,7 +3403,7 @@ export class GameScene extends Phaser.Scene {
 
     async playCombatAnimation(result, snapshot) {
 
-        await this.showBanner("¡COMBATE!");
+        // await this.showBanner("¡COMBATE!");
 
         await this.playCostAbilities(result.abilityEvents ?? [], "onCombatStart", snapshot);
         await this.playCostAbilities(result.abilityEvents ?? [], "onBeforeAttack", snapshot);
@@ -3465,8 +3491,27 @@ export class GameScene extends Phaser.Scene {
                 }
             }
 
+            // Estados aplicados por los golpes de este enfrentamiento.
+            for (const ability of (result.abilityEvents ?? [])) {
+
+                if (ability.type !== "status") {
+                    continue;
+                }
+
+                const fromHit = ability.trigger === "onHit" &&
+                    event.hits.some(h => h.isAttack && h.from.creature === ability.source);
+
+                const fromBeingHit = ability.trigger === "onHitBy" &&
+                    event.hits.some(h => h.isAttack && h.to.creature === ability.source);
+
+                if (fromHit || fromBeingHit) {
+                    this.showStatusEvent(ability, snapshot);
+                }
+            }
+
             // Apagar sus líneas.
             for (const hit of event.hits) {
+
                 if (hit.line) {
                     const graphics = hit.line.graphics;
                     this.tweens.add({
@@ -3526,6 +3571,18 @@ export class GameScene extends Phaser.Scene {
                     this.showAbilityEvent(ability, snapshot);
                 }
             }
+
+            // Estado que deja una carta al ser derrotada (ID 17).
+            for (const ability of (result.abilityEvents ?? [])) {
+
+                if (
+                    ability.type === "status" &&
+                    ability.trigger === "onKilledBy" &&
+                    dying.some(d => d.creature === ability.source)
+                ) {
+                    this.showStatusEvent(ability, snapshot);
+                }
+            }
         }
 
         if (!this.skipCombat) {
@@ -3541,6 +3598,17 @@ export class GameScene extends Phaser.Scene {
 
             for (const event of expired) {
                 this.showStatsEvent(event, snapshot);
+            }
+
+            await this.wait(900);
+        }
+
+        const ticks = (result.statusEvents ?? []).filter(e => e.action === "tick");
+
+        if (ticks.length > 0 && !this.skipCombat) {
+
+            for (const event of ticks) {
+                this.showStatusEvent(event, snapshot);
             }
 
             await this.wait(900);
@@ -3862,7 +3930,7 @@ export class GameScene extends Phaser.Scene {
             return;
         }
 
-        await this.showBanner("PRODUCCIÓN");
+        // await this.showBanner("PRODUCCIÓN");
 
         for (const producer of snapshot.producers) {
 
@@ -3996,6 +4064,119 @@ export class GameScene extends Phaser.Scene {
         });
     }
 
+    // Íconos de los estados de una criatura, en la esquina superior derecha de su
+    // ilustración. Quemadura y Veneno llevan encima su valor.
+    createStatusIcons(creature, x, y) {
+
+        const statuses = creature.statuses;
+        const elements = [];
+
+        if (!statuses) {
+            return elements;
+        }
+
+        const iconSize = 46;
+        const spacing = 48;
+
+        Object.keys(STATUS_VISUALS)
+            .filter(key => statuses[key])
+            .forEach((key, index) => {
+
+                const { image } = STATUS_VISUALS[key];
+
+                if (!this.textures.exists(image)) {
+                    return;
+                }
+
+                // Del borde derecho hacia la izquierda.
+                const iconX = x + 95 - iconSize / 2 - index * spacing;
+                const iconY = y - 106 + iconSize / 2;
+
+                elements.push(
+                    this.add.image(iconX, iconY, image).setDisplaySize(iconSize, iconSize)
+                );
+
+                if (key === "burn" || key === "poison") {
+                    elements.push(
+                        this.add.text(iconX, iconY, String(statuses[key]), {
+                            fontSize: "26px",
+                            color: "#ffffff",
+                            fontStyle: "bold",
+                            stroke: "#000000",
+                            strokeThickness: 5
+                        }).setOrigin(0.5)
+                    );
+                }
+            });
+
+        return elements;
+    }
+
+    // Aviso flotante de un estado aplicado, inmune o que cobra daño.
+    showStatusEvent(event, snapshot) {
+
+        const base = snapshot.base.get(event.creature);
+        const visual = STATUS_VISUALS[event.status];
+
+        if (!base || !visual || !this.textures.exists(visual.image)) {
+            return;
+        }
+
+        if (event.action === "tick") {
+            this.showStatChange(base.x, base.y, -event.amount, visual.image);
+            this.bumpCardStat(snapshot, event.creature, "health", -event.amount);
+            return;
+        }
+
+        if (event.action !== "apply" && event.action !== "immune") {
+            return;
+        }
+
+        // Varios avisos sobre la misma carta se apilan.
+        snapshot.statusPopups ??= new Map();
+        const stacked = snapshot.statusPopups.get(event.creature) ?? 0;
+        snapshot.statusPopups.set(event.creature, stacked + 1);
+
+        const immune = event.action === "immune";
+        const hasValue = !immune && (event.status === "burn" || event.status === "poison");
+
+        const label = immune
+            ? "INMUNE"
+            : hasValue ? `+${event.amount}` : visual.label;
+
+        const startY = base.y - 52 - stacked * 24;
+
+        const popup = this.add.container(base.x, startY).setDepth(2560).setAlpha(0);
+
+        const text = this.add.text(0, 0, label, {
+            fontSize: "16px",
+            color: immune ? "#cbd5e1" : visual.color,
+            fontStyle: "bold",
+            stroke: "#000000",
+            strokeThickness: 2
+        }).setOrigin(0, 0.5);
+
+        const total = 22 + 4 + text.width;
+        const icon = this.add.image(-total / 2 + 11, 0, visual.image)
+            .setDisplaySize(22, 22)
+            .setAlpha(immune ? 0.5 : 1);
+
+        text.x = icon.x + 11 + 4;
+
+        popup.add([icon, text]);
+
+        this.tweens.add({ targets: popup, alpha: 1, duration: 160 });
+
+        this.tweens.add({
+            targets: popup,
+            y: startY - 38,
+            alpha: 0,
+            delay: 800,
+            duration: 600,
+            onComplete: () => popup.destroy()
+        });
+    }
+
     // Efectos de fin de ronda: cambios de Salud y criaturas que caen por desgaste.
     async playRoundEndAnimation(roundEnd, snapshot) {
 
@@ -4006,7 +4187,7 @@ export class GameScene extends Phaser.Scene {
             return;
         }
 
-        await this.showBanner("FIN DE RONDA");
+        // await this.showBanner("FIN DE RONDA");
 
         for (const ability of events) {
 
@@ -4029,7 +4210,7 @@ export class GameScene extends Phaser.Scene {
         const swapEvents = events.filter(event => event.type === "swap");
 
         if (swapEvents.length > 0) {
-            await this.showBanner("INTERCAMBIO");
+            // await this.showBanner("INTERCAMBIO");
         }
 
         for (const event of swapEvents) {
@@ -4081,6 +4262,34 @@ export class GameScene extends Phaser.Scene {
         }
 
         await this.playPassiveEvents(events, snapshot);
+    }
+
+    // Un jugador pierde 1 de vida por haber perdido muchas más cartas que el rival.
+    async playCardLossPenalty(penalties) {
+
+        await this.showBanner("SUPERIORIDAD ESTRATÉGICA");
+
+        for (const penalty of penalties) {
+
+            const player = this.gameState.players.find(p => p.id === penalty.playerId);
+
+            const hud = player === this.player1
+                ? this.player1HealthText
+                : this.player2HealthText;
+
+            this.showFloatingMessage(
+                `${this.getPlayerName(player)} perdió ${penalty.lost} cartas y pierde ${penalty.damage} de vida`,
+                "#ff7777"
+            );
+
+            hud.setText(Math.max(0, player.health));
+            this.showFloatingDamage(hud.x + 8, hud.y - 10, penalty.damage);
+            this.flashRed(hud.x + 8, hud.y + 9, 70, 40);
+
+            await this.shakeObject(hud);
+        }
+
+        await this.wait(900);
     }
 
     // Ataque y Salud que debe mostrar una carta (con bonos pasivos y temporales).
@@ -5273,23 +5482,28 @@ export class GameScene extends Phaser.Scene {
         });
 
         // Fondo del botón para que se distinga del contenido.
-        const closeButtonBackground = this.add.rectangle(
-            800, 855,
-            150, 45,
-            0x171923
-        ).setStrokeStyle(1, 0x78839c);
+        // const closeButtonBackground = this.add.rectangle(
+        //     800, 855,
+        //     150, 45,
+        //     0x171923
+        // ).setStrokeStyle(1, 0x78839c);
 
-        popup.add(closeButtonBackground);
+        // popup.add(closeButtonBackground);
 
         // Botón para cerrar.
-        const closeButton = this.add.text(
+        // const closeButton = this.add.text(
+        //     800, 855,
+        //     "[ Cerrar ]",
+        //     {
+        //         fontSize: "24px",
+        //         color: "#ff9999"
+        //     }
+        // ).setOrigin(0.5).setInteractive({ useHandCursor: true });
+
+        const closeButton = this.add.image(
             800, 855,
-            "[ Cerrar ]",
-            {
-                fontSize: "24px",
-                color: "#ff9999"
-            }
-        ).setOrigin(0.5).setInteractive({ useHandCursor: true });
+            "Botón Cerrar"
+        ).setDisplaySize(140, 50).setInteractive({ useHandCursor: true });
 
                 closeButton.on("pointerdown", () => {
             this.input.off("pointermove", onScrollbarPointerMove);

@@ -1,7 +1,7 @@
 import { createPlayer } from "./player";
 import { generateDeck, shuffle } from "./generateDeck";
-import { loadCreatures } from "../creatures/loadCreatures";
-import { loadCraftingData } from "../tools/loadCraftingData";
+import { loadCreatures } from "./creatures/loadCreatures";
+import { loadCraftingData } from "./tools/loadCraftingData";
 import { setupInitialToolbelt } from "./setupToolbelt";
 import { addResource } from "./resources";
 import { craftItem } from "./crafting";
@@ -12,6 +12,7 @@ import {
     refreshAuras, getTemporaryAttack, expireTemporaryBonuses, getReflectDamage,
     ignoresBattlefield, hasAbilityTemplate
 } from "./abilities";
+import { isStunned, isFrozen, canAct, clearStatuses, advanceStatuses } from "./statusEffects";
 
 // Orden de los recursos que producen las criaturas.
 const RESOURCE_ORDER = [
@@ -67,9 +68,16 @@ export async function gameStart() {
         players: players,
         creatures: creatures,
         items: items,
+
+        // Jugador que inició originalmente la partida.
         firstPlayerIndex: firstPlayerIndex,
+
+        // Jugador que inicia la ronda actual.
+        roundFirstPlayerIndex: firstPlayerIndex,
+
         currentPlayerIndex: firstPlayerIndex,
         currentPlayer: players[firstPlayerIndex],
+
         turnNumber: 1,
         roundNumber: 0,
         gameOver: false,
@@ -174,6 +182,11 @@ function drawOpeningHand(player) {
 // Devuelve un arreglo en el mismo orden que creature.production.
 export function getCreatureProduction(creature, owner) {
 
+    // Aturdida: no produce recursos.
+    if (isStunned(creature)) {
+        return RESOURCE_ORDER.map(() => 0);
+    }
+
     const bonus = getProductionBonus(creature, { owner });
 
     return RESOURCE_ORDER.map((resource, index) => {
@@ -254,6 +267,11 @@ export function turnProduction(player) {
     const abilityEvents = [];
 
     for (const creature of [...player.productionZone, ...player.battlefield].filter(Boolean)) {
+
+        if (isStunned(creature)) {
+            continue;
+        }
+
         abilityEvents.push(...triggerAbilities(creature, "onProduction", { owner: player }));
     }
 
@@ -854,7 +872,8 @@ function planAttacks(gameState) {
 
             const attackingCreature = attacker.battlefield[slot];
 
-            if (!attackingCreature) {
+            // Aturdida o congelada: no ataca.
+            if (!attackingCreature || !canAct(attackingCreature)) {
                 continue;
             }
 
@@ -884,9 +903,11 @@ function planAttacks(gameState) {
                     target = defender.productionZone[targetSlot];
                     targetType = "productionZone";
 
-                    const counterDamage = calculateHitDamage(
-                        effectiveAttack(target, defender), target, defender, attackingCreature, attacker
-                    );
+                    const counterDamage = canAct(target)
+                        ? calculateHitDamage(
+                            effectiveAttack(target, defender), target, defender, attackingCreature, attacker
+                        )
+                        : 0;
 
                     if (counterDamage > 0) {
 
@@ -984,7 +1005,9 @@ function planAttacks(gameState) {
                 });
 
                 // Daño que el objetivo devuelve a sus agresores.
-                const reflected = getReflectDamage(target, { owner: defender });
+                const reflected = canAct(target)
+                    ? getReflectDamage(target, { owner: defender })
+                    : 0;
 
                 if (reflected > 0) {
 
@@ -1077,6 +1100,8 @@ export function resolveBattlefieldCombat(gameState) {
         };
     }
 
+    gameState.inCombat = true;   // las habilidades lo consultan (aturdimiento)
+
     const [player1, player2] = gameState.players;
     const passiveBefore = capturePassives(gameState);
 
@@ -1104,6 +1129,12 @@ export function resolveBattlefieldCombat(gameState) {
         }
     }
 
+    // Quiénes están congeladas al planear el combate (las que se congelen
+    // durante el combate no se descongelan con los golpes de este mismo combate).
+    const frozenAtPlan = new Set(
+        gameState.players.flatMap(player => boardCreatures(player).filter(isFrozen))
+    );
+
     // 3. Plan real, con las estadísticas ya mejoradas.
     const {
         attacks, hits, counterattacks, retaliations, reflections,
@@ -1124,6 +1155,18 @@ export function resolveBattlefieldCombat(gameState) {
             owner,
             victim: attack.target   // criatura o jugador
         }));
+
+        // Habilidades "al ser golpeado": reaccionan al agresor.
+        if (attack.targetType !== "player") {
+
+            const defenderOwner = owner === player1 ? player2 : player1;
+
+            abilityEvents.push(...triggerAbilities(attack.target, "onHitBy", {
+                gameState,
+                owner: defenderOwner,
+                attacker: attack.attacker
+            }));
+        }
     }
 
     // Salud antes del daño, para saber quién dio el golpe final.
@@ -1229,6 +1272,15 @@ export function resolveBattlefieldCombat(gameState) {
             owner: hit.sourceOwner,
             victim: defeat.creature
         }));
+
+        // Habilidades "al ser derrotada por": reaccionan a quien dio el golpe final.
+        const defeatedOwner = gameState.players.find(player => player.id === defeat.playerId);
+
+        abilityEvents.push(...triggerAbilities(defeat.creature, "onKilledBy", {
+            gameState,
+            owner: defeatedOwner,
+            attacker: hit.source
+        }));
     }
 
     // Las mejoras temporales terminan con el combate.
@@ -1249,6 +1301,12 @@ export function resolveBattlefieldCombat(gameState) {
         }
     }
 
+    // Estados: quemadura, veneno, aturdimiento y congelación.
+    const statusResult = resolveStatusEffects(gameState, { frozenAtPlan, creatureDamage });
+    abilityEvents.push(...statusResult.abilityEvents);
+
+    gameState.inCombat = false;
+
     // Bonos pasivos que cambiaron durante el combate (por ejemplo, el ID 46).
     abilityEvents.push(...passiveChangeEvents(gameState, passiveBefore));
 
@@ -1262,6 +1320,8 @@ export function resolveBattlefieldCombat(gameState) {
         brokenTools,
         defeatedCreatures,
         abilityEvents,
+        statusEvents: statusResult.statusEvents,
+        statusDefeated: statusResult.defeatedCreatures,
         playerDamage: Object.fromEntries(
             [...playerDamage].map(([player, damage]) => [
                 player.id,
@@ -1322,9 +1382,11 @@ export function toolCardBreaks(player, zone, space = null) {
 
 
 // Finalizar el turno y pasar al siguiente jugador.
-export function endTurn(gameState) {
+export function endTurn(gameState, nextPlayerIndex = null) {
 
-    gameState.currentPlayerIndex =
+    // Si se especificó un jugador, utilizarlo.
+    // De lo contrario, continuar con el siguiente jugador.
+    gameState.currentPlayerIndex = nextPlayerIndex ??
         (gameState.currentPlayerIndex + 1) % gameState.players.length;
 
     gameState.currentPlayer =
@@ -1419,6 +1481,57 @@ function passiveChangeEvents(gameState, before) {
     return events;
 }
 
+// Fin del combate: cobra quemadura y veneno, avanza el aturdimiento,
+// descongela y retira a las criaturas que cayeron por los estados.
+function resolveStatusEffects(gameState, { frozenAtPlan = new Set(), creatureDamage = new Map() } = {}) {
+
+    const statusEvents = [];
+    const abilityEvents = [];
+    const defeatedCreatures = [];
+
+    for (const player of gameState.players) {
+        for (const creature of boardCreatures(player)) {
+
+            // Estaba congelada al empezar el combate y recibió daño en él.
+            const thawedByCombat =
+                frozenAtPlan.has(creature) && (creatureDamage.get(creature) ?? 0) > 0;
+
+            statusEvents.push(...advanceStatuses(creature, player, { thawedByCombat }));
+        }
+    }
+
+    // Retirar las que se quedaron sin Salud.
+    for (const player of gameState.players) {
+        for (const zoneName of ["battlefield", "productionZone"]) {
+
+            const cards = player[zoneName];
+
+            for (let i = 0; i < cards.length; i++) {
+
+                const creature = cards[i];
+
+                if (!creature || creature.health > 0) {
+                    continue;
+                }
+
+                // ¿Evita caer? ("Evita ser enviado al Cementerio una vez")
+                const saved = triggerAbilities(creature, "onWouldDie", { gameState, owner: player });
+
+                if (saved.length > 0) {
+                    abilityEvents.push(...saved);
+                    continue;
+                }
+
+                cards[i] = null;
+                abilityEvents.push(...sendToGraveyard(player, creature));
+                defeatedCreatures.push({ playerId: player.id, creature, zone: zoneName, cause: "status" });
+            }
+        }
+    }
+
+    return { statusEvents, abilityEvents, defeatedCreatures };
+}
+
 // Después del combate: habilidades de fin de ronda, bajas por desgaste
 // y avance del contador de rondas en zona.
 function resolveRoundEndEffects(gameState) {
@@ -1499,6 +1612,9 @@ function resolveRoundEndEffects(gameState) {
 // primero la producción (y el desgaste de herramientas) y después el combate.
 function resolveRoundEnd(gameState) {
 
+    // Cartas en el Cementerio antes de resolver la ronda.
+    const graveyardBefore = gameState.players.map(player => player.graveyard.length);
+
     const production = gameState.players.map(player => ({
         playerId: player.id,
         ...turnProduction(player)
@@ -1507,13 +1623,46 @@ function resolveRoundEnd(gameState) {
     const combatResult = resolveBattlefieldCombat(gameState);
     const roundEndResult = resolveRoundEndEffects(gameState);
 
+    // Cartas perdidas en esta ronda (combate, estados y desgaste).
+    const losses = gameState.players.map(
+        (player, index) => player.graveyard.length - graveyardBefore[index]
+    );
+
+    const penalties = resolveCardLossPenalty(gameState, losses);
+
     gameState.roundNumber++;
 
     return {
         production,
         combatResult,
-        roundEndResult
+        roundEndResult,
+        penalties
     };
+}
+
+// Regla de desventaja: si un jugador pierde 3 o más cartas en la ronda
+// y el rival pierde como máximo 1, el primero pierde 1 de vida.
+const HEAVY_LOSS = 3;
+const LIGHT_LOSS = 1;
+
+function resolveCardLossPenalty(gameState, losses) {
+
+    const penalties = [];
+
+    gameState.players.forEach((player, index) => {
+
+        const lost = losses[index];
+        const rivalLost = losses[1 - index];
+
+        if (lost >= HEAVY_LOSS && rivalLost <= LIGHT_LOSS) {
+
+            player.health -= 1;
+
+            penalties.push({ playerId: player.id, lost, rivalLost, damage: 1 });
+        }
+    });
+
+    return penalties;
 }
 
 export function endPlayerTurn(gameState) {
@@ -1534,15 +1683,19 @@ export function endPlayerTurn(gameState) {
     const nextPlayerIndex =
         (gameState.currentPlayerIndex + 1) % gameState.players.length;
 
-    // La ronda termina cuando el turno vuelve al jugador inicial.
-    const roundEnded = nextPlayerIndex === gameState.firstPlayerIndex;
+    // La ronda termina cuando el siguiente jugador
+    // sería quien inició la ronda actual.
+    const roundEnded =
+        nextPlayerIndex === gameState.roundFirstPlayerIndex;
 
     let roundResult = null;
 
     if (roundEnded) {
+
+        // Resolver producción, combate y efectos de fin de ronda.
         roundResult = resolveRoundEnd(gameState);
 
-        // Si alguien llegó a 0 de salud, no se pasa al siguiente turno.
+        // Si alguien llegó a 0 de salud, termina la partida.
         if (checkGameOver(gameState)) {
             return {
                 gameState,
@@ -1554,9 +1707,20 @@ export function endPlayerTurn(gameState) {
                 winner: gameState.winner
             };
         }
-    }
 
-    endTurn(gameState);
+        // El jugador que acaba de terminar será el primero
+        // de la siguiente ronda.
+        gameState.roundFirstPlayerIndex =
+            gameState.currentPlayerIndex;
+
+        // El mismo jugador comienza la siguiente ronda.
+        endTurn(gameState, gameState.roundFirstPlayerIndex);
+
+    } else {
+
+        // Todavía falta el turno del otro jugador.
+        endTurn(gameState, nextPlayerIndex);
+    }
 
     return {
         gameState,
@@ -1613,6 +1777,7 @@ function sendToGraveyard(player, card) {
     card.bonuses = null;
     card.deathPrevented = false;
     card.productionTicks = 0;
+    clearStatuses(card);
 
     player.graveyard.push(card);
     player.extraDraws = (player.extraDraws ?? 0) + 1;

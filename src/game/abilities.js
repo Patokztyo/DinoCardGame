@@ -1,4 +1,101 @@
 import { addResource, spendResources } from "./resources";
+import { applyStatus } from "./statusEffects";
+
+// EVENTO: aplica un estado alterado.
+// params: {
+//   status: "burn" | "poison" | "stun" | "freeze",
+//   amount?: cantidad (solo quemadura/veneno),
+//   target?: "self" | "other"   (por defecto "other": el golpeado o el agresor)
+//   condition?: condición(es) necesarias (comparan a la portadora con "other")
+//   chance?: probabilidad de 0 a 1 (por defecto 1)
+//   guaranteed?: condición(es) con las que se ignora la probabilidad
+//   bonus?: { condition, multiplier }   multiplica la cantidad si se cumple
+// }
+function statusTemplate(trigger) {
+    return {
+        trigger,
+
+        run(ctx, params) {
+
+            const { creature, gameState } = ctx;
+
+            // El "otro": el golpeado (onHit) o el agresor (onHitBy).
+            const other = ctx.attacker ?? ctx.victim;
+            const target = params.target === "self" ? creature : other;
+
+            // Un jugador no tiene estados: solo criaturas.
+            if (!target || target.battlefield) {
+                return null;
+            }
+
+            const conditionCtx = { ...ctx, other };
+
+            if (!conditionMet(params.condition, conditionCtx)) {
+                return null;
+            }
+
+            const guaranteed = params.guaranteed !== undefined
+                && conditionMet(params.guaranteed, conditionCtx);
+
+            if (!guaranteed && Math.random() >= (params.chance ?? 1)) {
+                return null;
+            }
+
+            let amount = params.amount ?? 1;
+
+            if (params.bonus && conditionMet(params.bonus.condition, conditionCtx)) {
+                amount *= params.bonus.multiplier;
+            }
+
+            const targetOwner = gameState?.players.find(player =>
+                player.battlefield.includes(target) || player.productionZone.includes(target)
+            ) ?? null;
+
+            // Fuera del tablero (por ejemplo, ya en el Cementerio) no recibe estados.
+            if (!targetOwner) {
+                return null;
+            }
+
+            const event = applyStatus(target, params.status, amount, {
+                owner: targetOwner,
+                source: creature,
+                duringCombat: Boolean(gameState?.inCombat),
+                immune: teamImmuneTo(targetOwner, params.status)
+            });
+
+            return event ? { ...event, trigger } : null;
+        }
+    };
+}
+
+// PASIVA: mientras la portadora esté en la zona indicada, todo su equipo es inmune.
+// params: { zone, statuses: ["burn", "freeze"] }
+function statusImmunityTemplate() {
+    return {
+        trigger: null,
+
+        grantsStatusImmunity({ creature, status }, params) {
+            return creature.boardZone === params.zone && params.statuses.includes(status);
+        }
+    };
+}
+
+// ¿Alguna criatura del tablero de "owner" protege a su equipo de este estado?
+export function teamImmuneTo(owner, status) {
+
+    if (!owner) {
+        return false;
+    }
+
+    return [...owner.battlefield, ...owner.productionZone].filter(Boolean).some(card =>
+        (CREATURE_ABILITIES[card.abilityID] ?? []).some(ability =>
+            TEMPLATES[ability.template]?.grantsStatusImmunity?.(
+                { creature: card, owner, status },
+                ability.params
+            )
+        )
+    );
+}
 
 // Entrega una lista de recursos respetando los límites.
 // Devuelve solo lo que de verdad se añadió.
@@ -868,6 +965,10 @@ const TEMPLATES = {
     boostOnKill:           costBoostTemplate("onKill"),
     boostOnDeath:          costBoostTemplate("onDeath"),
     productionOnEnterBoard: productionTemplate("onEnterBoard"),
+    statusOnHit:    statusTemplate("onHit"),
+    statusOnHitBy:  statusTemplate("onHitBy"),
+    statusImmunity: statusImmunityTemplate(),
+    statusOnKilledBy: statusTemplate("onKilledBy"),
 };
 
 // ---------------------------------------------------------
@@ -878,6 +979,7 @@ const CREATURE_ABILITIES = {
 //   1: [{ template: "growthPerRound", params: { stat: "production", zone: "productionZone", amount: 1 } }],
   0: [{ template: "productionOnDeath", params: { resource: "meat", amount: 2 } }],                                        // Dodo
   1: [{ template: "productionOnDeath", params: { resource: "hide", amount: 2, secondResource: "meat", secondAmount: 1 } }], // Ovis
+  2: [{ template: "statusOnHit", params: { status: "poison", amount: 1 } }],
   3: [{ template: "periodicProduction", params: { resource: "metal", amount: 1, every: 2 } }],
   5: [{ template: "healthPerRound", params: { zone: "any", amount: -1 } }],
   8: [{ template: "copyBoostOnEnter", params: { attack: 1, health: 1 } }],
@@ -888,10 +990,13 @@ const CREATURE_ABILITIES = {
   14: [{ template: "boostOnEnterBoard", params: { targets: "allies", targetZone: "productionZone", stats: { health: 1 } } }],
   15: [{ template: "damageDealt",  params: { percent: 50,  condition: "lowerRarity" } }],
   16: [{ template: "preventDeath", params: { health: 1 } }],
+  17: [{ template: "statusOnKilledBy", params: { status: "freeze" } }],
   18: [{ template: "productionOnHit", params: { resource: "wood",  amount: 2, secondResource: "berry", secondAmount: 1 } }],
+  19: [{ template: "statusOnHit", params: { status: "stun", chance: 0.5, guaranteed: "isAquatic" } }],
   20: [{ template: "preventDeath", params: { health: 1 } }],
   21: [{ template: "ignoreBattlefield", params: {} }],
   23: [{ template: "stealResource", params: { amount: 2 } }],
+  24: [{ template: "statusOnHit", params: { status: "stun", condition: "lowerRarity" } }],
   25: [{ template: "copyBoostOnEnter", params: { attack: 2, health: 0 } }],   // Hyaenodon
   27: [{ template: "copyBoostOnEnter", params: { attack: 2, health: 1 } }],   // Direwolf
   28: [{ template: "rewardAllySpend", params: { resource: "egg", stats: { attack: 1, health: 1 } } }],   // Oviraptor
@@ -915,11 +1020,13 @@ const CREATURE_ABILITIES = {
   48: [{ template: "allyAura", params: { zone: "battlefield", targets: "allies", attack: 3, health: 1 } }],
   49: [{ template: "damageTaken",  params: { percent: 25,  condition: "isHerbivore" } }],
   50: [{ template: "boostOnKill", params: { survives: true, targets: "self", stats: { attack: 3, health: 2 } } }],
+  51: [{ template: "statusOnHit", params: { status: "burn", amount: 3 } }],
   52: [{ template: "productionOnHit", params: { resource: "meat",  amount: 3, secondResource: "hide", secondAmount: 2 } }],
   53: [{ template: "productionOnEnterBoard", params: { resource: "metal", amount: 1 } }],
   54: [{ template: "boostOnDeath", params: { targets: "allies", targetZone: "any", targetType: "Aéreo", stats: { health: 3 } } }],
   55: [{ template: "boostOnEnterBoard", params: { targets: "allies", targetZone: "any", targetType: "Aéreo", stats: { attack: 2 } } }],
   56: [{ template: "damageDealt",  params: { percent: 250, condition: "isAquatic" } }],
+  57: [{ template: "statusOnHit", params: { status: "poison", amount: 3, bonus: { condition: "isTerrestrial", multiplier: 2 } } }],
   58: [{ template: "allyAura", params: { zone: "battlefield", targets: ["Utahraptor", "Microraptor", "Oviraptor", "Gigantoraptor"], attack: 2, health: 2 } }], // Megaraptor
   59: [{ template: "allyAura", params: { zone: "battlefield", targets: ["Ichthyosaurus"], attack: 3, health: 3 } }],                           // Shastasaurus
   60: [{ template: "laneSwap", params: { enemy: true } }],
@@ -927,6 +1034,12 @@ const CREATURE_ABILITIES = {
   62: [{ template: "laneSwap", params: { ally: true, enemy: true } }],
   63: [{ template: "damageDealt",  params: { percent: 100, condition: "isDesert" } }],
   64: [{ template: "boostBeforeAttack", params: { condition: ["evenRound", "willAttack"], targets: "self", temporary: true, stats: { attack: 3, health: 2 } } }],
+  65: [{ template: "statusOnHitBy", params: { status: "poison", amount: 3 } }],
+  67: [{ template: "statusImmunity", params: { zone: "battlefield", statuses: ["burn", "freeze"] } }],
+
+  //Ejemplos de Status
+  //  99: [{ template: "statusOnHit", params: { status: "burn", amount: 3 } }],   // "Aplica 3 Quemadura al objetivo"
+  //  98: [{ template: "statusOnHit", params: { status: "stun" } }],
 };
 
 // ---------------------------------------------------------

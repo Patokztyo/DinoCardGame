@@ -5,7 +5,7 @@ import { createCraftingItem } from "./baseCraftingItem.js";
 export async function loadCraftingData() {
 
     // Leer el archivo CSV.
-    const response = await fetch("/src/tools/craftingData.csv");
+    const response = await fetch("/tools/craftingData.csv");
 
     if (!response.ok) {
         throw new Error("No se pudo cargar craftingData.csv");
