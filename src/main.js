@@ -18,6 +18,11 @@ const config = {
         autoCenter: Phaser.Scale.CENTER_BOTH
     },
 
+    loader: {
+        // En producción: "/NombreDelRepo". En local: "".
+        baseURL: import.meta.env.BASE_URL.replace(/\/$/, "")
+    },
+
     scene: [MenuScene, NameScene, GameScene]
 };
 
