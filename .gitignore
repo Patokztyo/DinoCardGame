@@ -1,0 +1,11 @@
+# Dependencias (se reinstalan con npm install / npm ci)
+node_modules/
+
+# Resultado de la compilación (GitHub lo genera en cada despliegue)
+dist/
+
+# Archivos del sistema y del editor
+.DS_Store
+Thumbs.db
+.vscode/
+*.log
