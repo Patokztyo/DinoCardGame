@@ -25,9 +25,9 @@ export class MenuScene extends Phaser.Scene {
             this.scene.start("NameScene");
         });
 
-        this.createButton(800, 550, "ONLINE", "Próximamente", () => {
-            this.showMessage("El modo Online estará disponible próximamente.");
-        }, false);
+        this.createButton(800, 550, "ONLINE", "Dos jugadores por internet", () => {
+            this.scene.start("OnlineScene");
+        });
     }
 
     createButton(x, y, label, description, onClick, enabled = true) {

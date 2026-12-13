@@ -3,6 +3,8 @@ import { RESOURCE_LIMITS, hasEnoughResources } from "../resources.js";
 import { gameStart, craftPlayerItem, endPlayerTurn, startTaming, continueTaming, placeTamedCreature, placeFirstCreature, calculatePlayerDamage, getCreatureProduction, effectiveAttack, effectiveHealth, checkSacrificeAlly, sacrificeAlly } from "../setupGame.js";
 import { hasAbilityTemplate } from "../abilities.js";
 import { getDietFoodText, getFeedingCost, getToolAmmo } from "../taming.js";
+import { applyAction, stateChecksum, stateSummary, locateCreature } from "../actions.js";
+import { disconnectSocket } from "../network.js";
 
 // Recursos que produce una carta, en el orden de creature.production.
 const PRODUCTION_RESOURCES = [
@@ -32,6 +34,13 @@ export class GameScene extends Phaser.Scene {
 
     init(data) {
         this.playerNames = data?.playerNames ?? this.playerNames ?? ["Jugador 1", "Jugador 2"];
+
+        // null = partida local; si no, datos de la partida online.
+        this.online = data?.online ?? null;
+        this.remoteQueue = [];
+        this.processingRemote = false;
+        this.combatAnimating = false;
+        this.desynced = false;
     };
 
     preload() {
@@ -105,7 +114,11 @@ export class GameScene extends Phaser.Scene {
         try {
 
             // 1. Inicializar la partida mediante la lógica central.
-            this.gameState = await gameStart();
+            this.gameState = await gameStart(
+                this.online
+                    ? { seed: this.online.seed, firstPlayerIndex: this.online.firstPlayerIndex }
+                    : {}
+            );
 
             this.gameState.players.forEach((player, index) => {
                 player.name = this.playerNames[index];
@@ -176,9 +189,14 @@ export class GameScene extends Phaser.Scene {
 
             // 7. Dibujar el tablero desde la perspectiva del jugador activo.
             this.buildBoard();
-            this.showTurnCurtain();
 
-            console.log("Partida inicializada:", this.gameState);
+            if (this.online) {
+                this.startOnline();
+            } else {
+                this.showTurnCurtain();
+            }
+
+            console.log("Partida:", this.gameState);
 
         }
         catch (error) {
@@ -189,6 +207,231 @@ export class GameScene extends Phaser.Scene {
             );
 
         }
+    }
+
+    // --------------------------------------------------
+    // MODO ONLINE
+    // --------------------------------------------------
+
+    // ¿Es mi turno? (en local siempre hay alguien jugando).
+    isMyTurn() {
+        return !this.online || this.gameState.currentPlayerIndex === this.online.myIndex;
+    }
+
+    // ¿Puedo hacer una acción ahora mismo?
+    canActNow() {
+
+        if (!this.online) {
+            return true;
+        }
+
+        return this.online.begun &&
+            !this.combatAnimating &&
+            !this.gameState.gameOver &&
+            this.isMyTurn();
+    }
+
+    startOnline() {
+
+        const socket = this.online.socket;
+
+        this.online.begun = false;
+
+        // Hasta que los dos terminen de cargar no se puede jugar.
+        this.waitingOverlay = this.add.container(0, 0).setDepth(4500);
+        this.waitingOverlay.add([
+            this.add.rectangle(800, 450, 1600, 900, 0x0b0d14, 0.92).setInteractive(),
+            this.add.text(800, 450, "Esperando al rival...", {
+                fontSize: "32px",
+                color: "#ffffff",
+                fontStyle: "bold"
+            }).setOrigin(0.5)
+        ]);
+
+        this.onlineHandlers = {
+
+            "game:begin": () => {
+                this.online.begun = true;
+                this.waitingOverlay?.destroy();
+                this.waitingOverlay = null;
+            },
+
+            // Una acción del rival: se guarda y se aplica cuando no haya animaciones.
+            "game:action": (message) => {
+                this.remoteQueue.push(message);
+                this.processRemoteQueue();
+            },
+
+            "game:rejected": ({ error }) => {
+                console.error("El servidor rechazó una acción:", error);
+                this.showFloatingMessage("El servidor rechazó la acción.", "#ff7777");
+            },
+
+            "room:opponentLeft": () => this.showOnlineNotice("Tu rival abandonó la partida."),
+            "disconnect": () => this.showOnlineNotice("Se perdió la conexión con el servidor.")
+        };
+
+        for (const [event, handler] of Object.entries(this.onlineHandlers)) {
+            socket.on(event, handler);
+        }
+
+        this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+            for (const [event, handler] of Object.entries(this.onlineHandlers)) {
+                socket.off(event, handler);
+            }
+        });
+
+        // Ya está todo dibujado: avisar al servidor.
+        socket.emit("game:loaded");
+    }
+
+    // TODA acción que cambia la partida pasa por aquí.
+    // Se aplica en este equipo y, si es mía, se envía al rival.
+    act(action, { remote = false, message = null } = {}) {
+
+        const { ok, result } = applyAction(this.gameState, action);
+
+        if (!this.online) {
+            return result;
+        }
+
+        if (!ok) {
+
+            if (remote) {
+                this.reportDesync("La acción del rival no se pudo aplicar aquí.", message);
+            }
+
+            return result;
+        }
+
+        if (remote) {
+
+            if (message?.hash && message.hash !== stateChecksum(this.gameState)) {
+                this.reportDesync("El estado no coincide con el del rival.", message);
+            }
+
+        } else {
+
+            const outgoing = { action, hash: stateChecksum(this.gameState) };
+
+            // Solo en desarrollo: el resumen completo para comparar si hay desincronización.
+            if (import.meta.env.DEV) {
+                outgoing.debug = stateSummary(this.gameState);
+            }
+
+            this.online.socket.emit("game:action", outgoing);
+        }
+
+        return result;
+    }
+
+    // Aplica, en orden, lo que hizo el rival (espera si hay una animación en curso).
+    processRemoteQueue() {
+
+        if (!this.online || this.processingRemote) {
+            return;
+        }
+
+        this.processingRemote = true;
+
+        try {
+            while (this.remoteQueue.length > 0 && !this.combatAnimating) {
+                this.applyRemoteAction(this.remoteQueue.shift());
+            }
+        } finally {
+            this.processingRemote = false;
+        }
+    }
+
+    applyRemoteAction(message) {
+
+        const action = message.action;
+
+        // Estas dos tienen animación propia.
+        if (action.type === "endTurn") {
+            this.runEndTurn(message);
+            return;
+        }
+
+        if (action.type === "sacrifice") {
+            this.runSacrifice(action, message);
+            return;
+        }
+
+        const result = this.act(action, { remote: true, message });
+
+        this.refreshBoardZones();
+        this.refreshResourcesPanels();
+        this.drawPlayer2Hand();
+        this.showStatEvents(result.abilityEvents);
+    }
+
+    reportDesync(text, message = null) {
+
+        console.error("DESINCRONIZACIÓN:", text, {
+            mine: stateSummary(this.gameState),
+            theirs: message?.debug ?? "(el rival solo la envía en modo desarrollo)"
+        });
+
+        this.desynced = true;
+        this.drawDesyncWarning();
+    }
+
+    drawDesyncWarning() {
+
+        if (!this.desynced) {
+            return;
+        }
+
+        this.desyncText?.destroy();
+
+        this.desyncText = this.add.text(
+            800, 6,
+            "⚠ DESINCRONIZACIÓN: tu partida y la del rival ya no coinciden",
+            {
+                fontSize: "14px",
+                color: "#ffffff",
+                backgroundColor: "#b91c1c",
+                padding: { x: 8, y: 3 }
+            }
+        ).setOrigin(0.5, 0).setDepth(6500);
+    }
+
+    // Pantalla final cuando el rival se va o se cae la conexión.
+    showOnlineNotice(text) {
+
+        if (this.gameState?.gameOver || this.onlineNotice) {
+            return;
+        }
+
+        this.onlineNotice = true;
+
+        const screen = this.add.container(0, 0).setDepth(6000);
+
+        const overlay = this.add.rectangle(800, 450, 1600, 900, 0x000000, 0.85).setInteractive();
+
+        const title = this.add.text(800, 400, text, {
+            fontSize: "34px",
+            color: "#facc15",
+            fontStyle: "bold"
+        }).setOrigin(0.5);
+
+        const button = this.add.rectangle(800, 500, 280, 50, 0x343b4c)
+            .setStrokeStyle(2, 0x78839c)
+            .setInteractive({ useHandCursor: true });
+
+        const label = this.add.text(800, 500, "MENÚ PRINCIPAL", {
+            fontSize: "18px",
+            color: "#ffffff",
+            fontStyle: "bold"
+        }).setOrigin(0.5);
+
+        button.on("pointerdown", () => {
+            disconnectSocket();
+            this.scene.start("MenuScene");
+        });
+
+        screen.add([overlay, title, button, label]);
     }
 
     getPlayerName(player) {
@@ -1384,10 +1627,11 @@ export class GameScene extends Phaser.Scene {
     
     handleCraftingSelection(item) {
 
-        const result = craftPlayerItem(
-            this.gameState,
-            item.name
-        );
+        if (!this.canActNow()) {
+            return;
+        }
+
+        const result = this.act({ type: "craft", itemName: item.name, slotIndex: null });
 
         // Si el cinturón está lleno, solicitar un reemplazo.
         if (result.requiresSlotChoice) {
@@ -1473,11 +1717,7 @@ export class GameScene extends Phaser.Scene {
             option.on("pointerdown", () => {
 
                 // Intentar fabricar reemplazando la herramienta elegida.
-                const result = craftPlayerItem(
-                    this.gameState,
-                    item.name,
-                    index
-                );
+                const result = this.act({ type: "craft", itemName: item.name, slotIndex: index });
 
                 popup.destroy();
                 this.toolReplacementPopup = null;
@@ -2211,7 +2451,11 @@ export class GameScene extends Phaser.Scene {
 
         this.clearBoard();
 
-        this.player1 = this.gameState.currentPlayer;
+        // Online: siempre veo mi lado abajo. Local: el jugador activo.
+        this.player1 = this.online
+            ? this.gameState.players[this.online.myIndex]
+            : this.gameState.currentPlayer;
+
         this.player2 = this.gameState.players.find(
             player => player !== this.player1
         );
@@ -2230,6 +2474,8 @@ export class GameScene extends Phaser.Scene {
             color: "#cbd5e1",
             fontStyle: "bold"
         }).setOrigin(0.5);
+
+        this.drawDesyncWarning();
     }
 
     // Eliminar todos los elementos visuales para volver a dibujarlos.
@@ -2534,33 +2780,43 @@ export class GameScene extends Phaser.Scene {
 
     tryPlayHandCard(card, dropZone) {
 
-        let result;
+        if (!this.canActNow()) {
+            this.showFloatingMessage(
+                this.online?.begun ? "No es tu turno." : "Esperando al rival...",
+                "#ff7777"
+            );
+            return false;
+        }
+
+        let action;
 
         if (dropZone.zone === "tamingSlot") {
 
-            result = card.source === "hand"
-                ? startTaming(this.gameState, card.handIndex)
-                : continueTaming(this.gameState, card.creature);
+            action = card.source === "hand"
+                ? { type: "startTaming", handIndex: card.handIndex }
+                : { type: "continueTaming", tamingIndex: this.player1.tamingTargets.indexOf(card.creature) };
 
         } else if (card.source === "taming") {
 
-            result = placeTamedCreature(
-                this.gameState,
-                dropZone.zone,
-                dropZone.slotIndex,
-                card.creature
-            );
+            action = {
+                type: "placeTamed",
+                tamingIndex: this.player1.tamingTargets.indexOf(card.creature),
+                zone: dropZone.zone,
+                slotIndex: dropZone.slotIndex
+            };
 
         } else {
 
             // Carta de la mano soltada en el tablero.
-            result = placeFirstCreature(
-                this.gameState,
-                card.handIndex,
-                dropZone.zone,
-                dropZone.slotIndex
-            );
+            action = {
+                type: "placeFirst",
+                handIndex: card.handIndex,
+                zone: dropZone.zone,
+                slotIndex: dropZone.slotIndex
+            };
         }
+
+        const result = this.act(action);
 
         if (!result.success) {
             this.showFloatingMessage(result.message, "#ff7777");
@@ -2714,31 +2970,37 @@ export class GameScene extends Phaser.Scene {
 
         const x = 1450;
         const y = 450;
+        const enabled = this.isMyTurn();
 
         const button = this.add.rectangle(
             x, y,
             140, 50,
             0x343b4c
-        ).setStrokeStyle(2, 0x78839c)
-        .setInteractive({ useHandCursor: true });
+        ).setStrokeStyle(2, 0x78839c);
 
         const buttonText = this.add.text(
             x, y,
-            "TERMINAR\nTURNO",
+            enabled ? "TERMINAR\nTURNO" : "TURNO DEL\nRIVAL",
             {
                 fontSize: "14px",
-                color: "#ffffff",
+                color: enabled ? "#ffffff" : "#78839c",
                 fontStyle: "bold",
                 align: "center"
             }
         ).setOrigin(0.5);
 
-        button.on("pointerover", () => button.setFillStyle(0x4a5368));
-        button.on("pointerout", () => button.setFillStyle(0x343b4c));
+        // Fuera de tu turno el botón no hace nada.
+        if (enabled) {
 
-        button.on("pointerdown", () => {
-            this.handleEndTurn();
-        });
+            button.setInteractive({ useHandCursor: true });
+
+            button.on("pointerover", () => button.setFillStyle(0x4a5368));
+            button.on("pointerout", () => button.setFillStyle(0x343b4c));
+
+            button.on("pointerdown", () => {
+                this.handleEndTurn();
+            });
+        }
 
         this.endTurnButton = this.add.container(0, 0, [button, buttonText]);
     }
@@ -2818,6 +3080,7 @@ export class GameScene extends Phaser.Scene {
         const player = this.player1;
 
         const available =
+            this.isMyTurn() &&
             !player.hasPlacedCreature &&
             player.hand.some(creature => creature.rarity === 0);
 
@@ -2959,7 +3222,12 @@ export class GameScene extends Phaser.Scene {
                 return;
             }
 
-            const result = craftPlayerItem(this.gameState, item.name);
+            if (!this.canActNow()) {
+                this.showFloatingMessage("No es tu turno.", "#ff7777");
+                return;
+            }
+
+            const result = this.act({ type: "craft", itemName: item.name, slotIndex: null });
 
             this.showFloatingMessage(
                 result.message,
@@ -3008,6 +3276,16 @@ export class GameScene extends Phaser.Scene {
             return;
         }
 
+        if (!this.canActNow()) {
+            return;
+        }
+
+        this.runEndTurn();
+    }
+
+    // remote = null: yo termino mi turno. remote = mensaje: el rival terminó el suyo.
+    runEndTurn(remote = null) {
+
         this.cancelSacrificeMode();
 
         // Cerrar ventanas que dependen del jugador activo.
@@ -3022,15 +3300,19 @@ export class GameScene extends Phaser.Scene {
             this.craftingFeedback = null;
         }
 
-        // Esconder la mano del jugador que termina su turno.
         this.clearHandSelection();
         this.hideCardPreview();
-        this.handContainer?.setVisible(false);
+
+        // En local se esconde la mano al pasar el dispositivo; en online no.
+        if (!this.online) {
+            this.handContainer?.setVisible(false);
+        }
 
         // Guardar el estado visual del tablero ANTES de resolver la ronda.
         const snapshot = this.captureCombatSnapshot();
 
-        const { combatResult, roundEndResult, roundResult, roundEnded, gameOver, winner } = endPlayerTurn(this.gameState);
+        const { combatResult, roundEndResult, roundResult, roundEnded, gameOver, winner } =
+            this.act({ type: "endTurn" }, remote ? { remote: true, message: remote } : {});
 
         const finish = () => {
             this.combatAnimating = false;
@@ -3041,7 +3323,15 @@ export class GameScene extends Phaser.Scene {
                 return;
             }
 
-            this.showTurnCurtain(() => this.playDrawAnimation());
+            if (this.online) {
+                // Si ahora me toca a mí, mis cartas robadas se animan.
+                this.playDrawAnimation();
+            } else {
+                this.showTurnCurtain(() => this.playDrawAnimation());
+            }
+
+            // Lo que el rival hizo mientras se animaba.
+            this.processRemoteQueue();
         };
 
         // Producción extra de habilidades (ID 3).
@@ -3888,13 +4178,18 @@ export class GameScene extends Phaser.Scene {
         ).setDepth(2400).setInteractive();
 
         blocker.on("pointerdown", () => {
-            this.skipCombat = true;
+            // En online nadie puede adelantarse: la secuencia no se omite.
+            if (!this.online) {
+                this.skipCombat = true;
+            }
         });
 
-        this.add.text(800, 880, "Haz clic para omitir", {
-            fontSize: "13px",
-            color: "#94a3b8"
-        }).setOrigin(0.5).setDepth(2600);
+        if (!this.online) {
+            this.add.text(800, 880, "Haz clic para omitir", {
+                fontSize: "13px",
+                color: "#94a3b8"
+            }).setOrigin(0.5).setDepth(2600);
+        }
 
         // Las zonas con cartas por encima del resto del tablero.
         for (const player of [this.player1, this.player2]) {
@@ -4582,7 +4877,7 @@ export class GameScene extends Phaser.Scene {
     // Clic izquierdo en una criatura del tablero.
     handleBoardCreatureClick(creature) {
 
-        if (this.combatAnimating || this.gameState.gameOver) {
+        if (this.combatAnimating || this.gameState.gameOver || !this.isMyTurn()) {
             return;
         }
 
@@ -4721,13 +5016,26 @@ export class GameScene extends Phaser.Scene {
         addButton(85, "CANCELAR", 0xff7777, () => popup.destroy());
     }
 
-    async performSacrifice(carrier, target) {
+    performSacrifice(carrier, target) {
 
-        const owner = this.player1;
+        this.runSacrifice({
+            type: "sacrifice",
+            carrier: locateCreature(this.player1, carrier),
+            target: locateCreature(this.player1, target)
+        });
+    }
+
+    async runSacrifice(action, remote = null) {
+
+        // Quien juega ahora (yo o el rival).
+        const owner = this.gameState.currentPlayer;
+
+        const carrier = owner[action.carrier.zone][action.carrier.slot];
+        const target = owner[action.target.zone][action.target.slot];
 
         // Estado visual ANTES de cambiar la lógica (mismo patrón que el combate).
         const snapshot = this.captureCombatSnapshot();
-        const result = sacrificeAlly(this.gameState, carrier, target);
+        const result = this.act(action, remote ? { remote: true, message: remote } : {});
 
         if (!result.success) {
             this.showFloatingMessage(result.message, "#ff7777");
@@ -4783,6 +5091,7 @@ export class GameScene extends Phaser.Scene {
         } finally {
             this.combatAnimating = false;
             this.buildBoard();
+            this.processRemoteQueue();
         }
     }
 
@@ -4827,18 +5136,29 @@ export class GameScene extends Phaser.Scene {
         screen.add([overlay, title, subtitle]);
 
         // Botones.
-        const buttons = [
-            {
-                label: "JUGAR DE NUEVO",
-                y: 520,
-                action: () => this.scene.restart({ playerNames: this.playerNames })
-            },
-            {
-                label: "MENÚ PRINCIPAL",
-                y: 590,
-                action: () => this.scene.start("MenuScene")
-            }
-        ];
+        const buttons = this.online
+            ? [
+                {
+                    label: "MENÚ PRINCIPAL",
+                    y: 520,
+                    action: () => {
+                        disconnectSocket();
+                        this.scene.start("MenuScene");
+                    }
+                }
+            ]
+            : [
+                {
+                    label: "JUGAR DE NUEVO",
+                    y: 520,
+                    action: () => this.scene.restart({ playerNames: this.playerNames })
+                },
+                {
+                    label: "MENÚ PRINCIPAL",
+                    y: 590,
+                    action: () => this.scene.start("MenuScene")
+                }
+            ];
 
         for (const { label, y, action } of buttons) {
 

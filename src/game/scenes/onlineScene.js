@@ -86,6 +86,19 @@ export class OnlineScene extends Phaser.Scene {
 
         this.handlers = {
 
+            // El servidor ya decidió semilla y quién empieza: a jugar.
+            "game:start": (data) => {
+                this.scene.start("GameScene", {
+                    playerNames: data.playerNames,
+                    online: {
+                        socket: this.socket,
+                        seed: data.seed,
+                        firstPlayerIndex: data.firstPlayerIndex,
+                        myIndex: data.youIndex
+                    }
+                });
+            },
+
             connect: () => {
                 this.connectFailed = false;
                 this.updateStatus();
@@ -268,7 +281,7 @@ export class OnlineScene extends Phaser.Scene {
         }).setOrigin(0.5));
 
         this.track(this.add.text(800, 530,
-            "La conexión funciona. La partida online se habilitará en la siguiente fase.", {
+            "...", {
                 fontSize: "16px",
                 color: "#cbd5e1"
             }).setOrigin(0.5));

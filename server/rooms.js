@@ -140,6 +140,7 @@ export function createRoomManager({ now = Date.now, random = Math.random } = {})
         leave,
         sweep,
         getRoom: code => rooms.get(code) ?? null,
+        codeOf: playerId => roomOf.get(playerId) ?? null,
         size: () => rooms.size
     };
 }

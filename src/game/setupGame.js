@@ -13,6 +13,7 @@ import {
     ignoresBattlefield, hasAbilityTemplate
 } from "./abilities";
 import { isStunned, isFrozen, canAct, clearStatuses, advanceStatuses } from "./statusEffects";
+import { random, setSeed } from "./random.js";
 
 // Orden de los recursos que producen las criaturas.
 const RESOURCE_ORDER = [
@@ -31,7 +32,10 @@ const PRODUCTION_ZONE_CAPACITY = 3;
 const TAMING_CAPACITY = 2;
 
 // Crear y preparar una nueva partida.
-export async function gameStart() {
+export async function gameStart({ seed = null, firstPlayerIndex: forcedFirst = null } = {}) {
+
+    // Con la misma semilla, los dos jugadores obtienen la misma partida.
+    setSeed(seed ?? Math.floor(Math.random() * 2 ** 32));
 
     // 1. Crear jugadores.
     const player1 = createPlayer(1);
@@ -61,8 +65,8 @@ export async function gameStart() {
         drawOpeningHand(player);
     }
 
-    // 6. Elegir aleatoriamente al jugador inicial.
-    const firstPlayerIndex = Math.floor(Math.random() * players.length);
+    // 6. Jugador inicial (en online lo decide el servidor).
+    const firstPlayerIndex = forcedFirst ?? Math.floor(random() * players.length);
 
     const gameState = {
         players: players,

@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { Server } from "socket.io";
 import { createRoomManager } from "./rooms.js";
+import { createGameSession } from "./game.js";
 
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_NAME_LENGTH = 12;
@@ -74,6 +75,22 @@ function announceReady(room) {
     }
 }
 
+// Crea la partida: el servidor solo decide la semilla y quién empieza.
+function startGame(room) {
+
+    room.game = createGameSession(room.players.map(player => player.id));
+
+    for (const player of room.players) {
+
+        io.to(player.id).emit("game:start", {
+            ...room.game.startPayload(player.id),
+            roomCode: room.code,
+            // players[0] = quien creó la sala, players[1] = quien se unió.
+            playerNames: room.players.map(other => other.name)
+        });
+    }
+}
+
 function leaveRoom(socket) {
 
     const result = rooms.leave(socket.id);
@@ -128,6 +145,42 @@ io.on("connection", (socket) => {
         reply({ ok: true, code: result.room.code });
 
         announceReady(result.room);
+        startGame(result.room);
+    });
+
+    // Cada jugador avisa cuando terminó de cargar la partida.
+    socket.on("game:loaded", () => {
+
+        const room = rooms.getRoom(rooms.codeOf(socket.id));
+
+        if (room?.game?.markLoaded(socket.id)) {
+            for (const player of room.players) {
+                io.to(player.id).emit("game:begin");
+            }
+        }
+    });
+
+    // Una acción del jugador activo: se valida y se reenvía al rival.
+    socket.on("game:action", (message) => {
+
+        const room = rooms.getRoom(rooms.codeOf(socket.id));
+
+        if (!room?.game) {
+            return;
+        }
+
+        const verdict = room.game.acceptAction(socket.id, message);
+
+        if (!verdict.ok) {
+            socket.emit("game:rejected", { error: verdict.error });
+            return;
+        }
+
+        const rival = room.players.find(player => player.id !== socket.id);
+
+        if (rival) {
+            io.to(rival.id).emit("game:action", verdict.relay);
+        }
     });
 
     socket.on("room:leave", () => leaveRoom(socket));

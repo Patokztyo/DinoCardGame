@@ -1,0 +1,122 @@
+// Capa de acciones: TODO lo que un jugador puede hacer en su turno.
+// Cada acción es un objeto sencillo (se puede enviar por la red) y
+// applyAction la ejecuta con la lógica de siempre (setupGame.js).
+//
+// Las criaturas no viajan por la red: se indican por posición (zona + espacio
+// o índice), porque los dos jugadores tienen un estado idéntico.
+
+import {
+    startTaming, continueTaming, placeTamedCreature, placeFirstCreature,
+    craftPlayerItem, sacrificeAlly, endPlayerTurn
+} from "./setupGame.js";
+
+// Dónde está una criatura del tablero: { zone, slot } (o null).
+export function locateCreature(player, creature) {
+
+    for (const zone of ["battlefield", "productionZone"]) {
+
+        const slot = player[zone].indexOf(creature);
+
+        if (slot !== -1) {
+            return { zone, slot };
+        }
+    }
+
+    return null;
+}
+
+// Ejecuta una acción sobre el estado. Devuelve:
+//   ok:     true si la acción se aplicó (y por tanto debe enviarse al rival)
+//   result: lo que devuelve la función original (para la interfaz)
+export function applyAction(gameState, action) {
+
+    const player = gameState.currentPlayer;
+    let result;
+
+    switch (action?.type) {
+
+        case "startTaming":
+            result = startTaming(gameState, action.handIndex);
+            break;
+
+        case "continueTaming":
+            result = continueTaming(gameState, player.tamingTargets[action.tamingIndex]);
+            break;
+
+        case "placeTamed":
+            result = placeTamedCreature(
+                gameState, action.zone, action.slotIndex,
+                player.tamingTargets[action.tamingIndex]
+            );
+            break;
+
+        case "placeFirst":
+            result = placeFirstCreature(gameState, action.handIndex, action.zone, action.slotIndex);
+            break;
+
+        case "craft":
+            result = craftPlayerItem(gameState, action.itemName, action.slotIndex ?? null);
+            break;
+
+        case "sacrifice": {
+            const carrier = player[action.carrier?.zone]?.[action.carrier?.slot];
+            const target = player[action.target?.zone]?.[action.target?.slot];
+            result = sacrificeAlly(gameState, carrier, target);
+            break;
+        }
+
+        case "endTurn": {
+            if (gameState.gameOver) {
+                return { ok: false, result: { gameOver: true, winner: gameState.winner } };
+            }
+            result = endPlayerTurn(gameState);
+            return { ok: true, result };
+        }
+
+        default:
+            return { ok: false, result: { success: false, message: "Acción desconocida." } };
+    }
+
+    return { ok: result?.success === true, result };
+}
+
+// Resumen de lo importante del estado. Los dos jugadores deben obtener
+// exactamente el mismo; si no, la partida se desincronizó.
+export function stateSummary(gameState) {
+
+    const names = list => list.map(card => card?.name ?? null);
+    const board = list => list.map(card => card ? [card.name, card.health, card.attack] : null);
+
+    return {
+        turn: gameState.turnNumber,
+        round: gameState.roundNumber,
+        current: gameState.currentPlayerIndex,
+        over: gameState.gameOver,
+        players: gameState.players.map(player => ({
+            health: player.health,
+            resources: player.resources,
+            hand: names(player.hand),
+            deck: names(player.deck),
+            graveyard: names(player.graveyard),
+            battlefield: board(player.battlefield),
+            productionZone: board(player.productionZone),
+            toolbelt: player.toolbelt.map(item => [item.name, item.remainingDurability ?? null]),
+            taming: names(player.tamingTargets ?? []),
+            tamingSlot: player.tamingSlot?.name ?? null
+        }))
+    };
+}
+
+// Huella corta del estado (FNV-1a).
+export function stateChecksum(gameState) {
+
+    const text = JSON.stringify(stateSummary(gameState));
+    let hash = 0x811c9dc5;
+
+    for (let i = 0; i < text.length; i++) {
+        hash ^= text.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+
+    return hash.toString(16);
+}

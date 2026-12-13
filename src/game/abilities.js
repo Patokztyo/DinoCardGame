@@ -1,5 +1,6 @@
 import { addResource, spendResources } from "./resources";
 import { applyStatus } from "./statusEffects";
+import { random } from "./random.js";
 
 // EVENTO: aplica un estado alterado.
 // params: {
@@ -37,7 +38,7 @@ function statusTemplate(trigger) {
             const guaranteed = params.guaranteed !== undefined
                 && conditionMet(params.guaranteed, conditionCtx);
 
-            if (!guaranteed && Math.random() >= (params.chance ?? 1)) {
+            if (!guaranteed && random() >= (params.chance ?? 1)) {
                 return null;
             }
 
