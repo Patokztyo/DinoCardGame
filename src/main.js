@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import { GameScene } from "./game/scenes/gameScene";
 import { MenuScene } from "./game/scenes/menuScene";
 import { NameScene } from "./game/scenes/nameScene";
+import { OnlineScene } from "./game/scenes/onlineScene";
 
 const config = {
     type: Phaser.AUTO,
@@ -23,7 +24,7 @@ const config = {
         baseURL: import.meta.env.BASE_URL.replace(/\/$/, "")
     },
 
-    scene: [MenuScene, NameScene, GameScene]
+    scene: [MenuScene, NameScene, OnlineScene, GameScene]
 };
 
 const game = new Phaser.Game(config);

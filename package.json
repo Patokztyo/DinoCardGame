@@ -14,7 +14,8 @@
   "description": "",
   "dependencies": {
     "papaparse": "^5.7.1",
-    "phaser": "^4.2.1"
+    "phaser": "^4.2.1",
+    "socket.io-client": "^4.8.4"
   },
   "devDependencies": {
     "vite": "^6.4.6"
