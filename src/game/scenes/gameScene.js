@@ -116,7 +116,11 @@ export class GameScene extends Phaser.Scene {
             // 1. Inicializar la partida mediante la lógica central.
             this.gameState = await gameStart(
                 this.online
-                    ? { seed: this.online.seed, firstPlayerIndex: this.online.firstPlayerIndex }
+                    ? {
+                        seed: this.online.seed,
+                        firstPlayerIndex: this.online.firstPlayerIndex,
+                        decks: this.online.decks
+                    }
                     : {}
             );
 
@@ -1433,6 +1437,9 @@ export class GameScene extends Phaser.Scene {
         // Cancelar cualquier carta seleccionada en la mano.
         this.clearHandSelection();
 
+        // Herramienta recién elegida que espera saber a quién reemplaza.
+        this.craftReplacement = null;
+
         const popup = this.add.container(800, 450);
 
         // Siempre por encima del tablero, la mano y los mensajes del juego.
@@ -1449,14 +1456,6 @@ export class GameScene extends Phaser.Scene {
         ).setInteractive();
 
         popup.add(overlay);
-
-        // const background = this.add.rectangle(
-        //     0, 0,
-        //     1000, 800,
-        //     0x171923,
-        //     0.98
-        // ).setStrokeStyle(2, 0x78839c)
-        // .setInteractive();
 
         const background = this.add.image(
             0, 0,
@@ -1477,8 +1476,8 @@ export class GameScene extends Phaser.Scene {
             }
 
             previewCard = this.drawItemCard(item, 0, 0)
-                .setScale(1.2)
-                .setPosition(230, 0);
+                .setScale(1)
+                .setPosition(230, -80);
 
             popup.add(previewCard);
         };
@@ -1599,18 +1598,139 @@ export class GameScene extends Phaser.Scene {
             });
         }
 
-        // Botón para cerrar.
-        // const closeButton = this.add.text(
-        //     200, 250,
-        //     "[ Cerrar ]",
-        //     {
-        //         fontSize: "32px",
-        //         color: "#ff0000"
-        //     }
-        // ).setOrigin(0.5).setInteractive({ useHandCursor: true });
+        // ------------ Cinturón de Herramientas y Espacio de Domesticación ------------
+
+        const SLOT_Y = 178;
+        const SLOT_SCALE = 0.29;   // carta de 215 x 300 -> 62 x 87
+        const toolbeltLayer = this.add.container(0, 0);
+        popup.add(toolbeltLayer);
+
+        const renderToolbelt = () => {
+
+            // El popup pudo cerrarse mientras esperaba.
+            if (!popup.active) {
+                return;
+            }
+
+            toolbeltLayer.removeAll(true);
+
+            const replacing = this.craftReplacement;
+
+            // Panel y separador entre el cinturón y el Espacio de Domesticación.
+            toolbeltLayer.add([
+                this.add.rectangle(230, 168, 340, 166, 0x171923, 0.6)
+                    .setStrokeStyle(1, 0x78839c),
+                this.add.rectangle(289, 170, 1, 140, 0x78839c, 0.6)
+            ]);
+
+            // Títulos.
+            toolbeltLayer.add([
+                this.add.text(
+                    168, 108,
+                    replacing
+                        ? `Elige qué herramienta reemplazar por ${replacing.name}`
+                        : "CINTURÓN DE HERRAMIENTAS",
+                    {
+                        fontSize: replacing ? "11px" : "11px",
+                        color: replacing ? "#facc15" : "#ffffff",
+                        fontStyle: "bold",
+                        align: "center",
+                        wordWrap: { width: 215 }
+                    }
+                ).setOrigin(0.5),
+
+                this.add.text(340, 108, "ESPACIO DE\nDOMESTICACIÓN", {
+                    fontSize: "10px",
+                    color: "#ffffff",
+                    fontStyle: "bold",
+                    align: "center"
+                }).setOrigin(0.5)
+            ]);
+
+            // Una ranura: carta pequeña (o "Vacío") con área de clic.
+            // onSelect solo se usa cuando la ranura se puede elegir.
+            const addSlot = (x, item, onSelect = null) => {
+
+                if (!item) {
+                    toolbeltLayer.add([
+                        this.add.rectangle(x, SLOT_Y, 62, 87, 0x343b4c, 0.35)
+                            .setStrokeStyle(1, 0x78839c, 0.5),
+                        this.add.text(x, SLOT_Y, "Vacío", {
+                            fontSize: "10px",
+                            color: "#78839c"
+                        }).setOrigin(0.5)
+                    ]);
+                    return;
+                }
+
+                const card = this.drawItemCard(item, 0, 0)
+                    .setScale(SLOT_SCALE)
+                    .setPosition(x, SLOT_Y);
+
+                const hit = this.add.rectangle(
+                    x, SLOT_Y, 66, 91,
+                    onSelect ? 0x7CFC90 : 0xffffff,
+                    onSelect ? 0.1 : 0.001
+                ).setInteractive({ useHandCursor: Boolean(onSelect) });
+
+                if (onSelect) {
+                    hit.setStrokeStyle(2, 0x7CFC90);
+                }
+
+                hit.on("pointerdown", (pointer) => {
+
+                    if (pointer.rightButtonDown()) {
+                        this.showCardPreview(item, "item");
+                        return;
+                    }
+
+                    onSelect?.();
+                });
+
+                toolbeltLayer.add([card, hit]);
+            };
+
+            // Cinturón: 3 ranuras.
+            for (let i = 0; i < 3; i++) {
+
+                const tool = player.toolbelt[i];
+
+                addSlot(
+                    98 + i * 70,
+                    tool,
+                    replacing && tool ? () => this.confirmToolReplacement(replacing, i) : null
+                );
+            }
+
+            // Espacio de Domesticación: una sola ranura.
+            addSlot(340, player.tamingSlot);
+
+            if (replacing) {
+
+                const cancel = this.add.text(168, 237, "[ Cancelar ]", {
+                    fontSize: "12px",
+                    color: "#ff9999"
+                }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+
+                cancel.on("pointerdown", () => {
+                    this.craftReplacement = null;
+                    this.refreshCraftingToolbelt();
+                });
+
+                toolbeltLayer.add(cancel);
+            }
+        };
+
+        // Se redibuja en el siguiente fotograma para no destruir el botón
+        // mientras Phaser todavía procesa su clic.
+        this.refreshCraftingToolbelt = () => this.time.delayedCall(0, renderToolbelt);
+
+        renderToolbelt();
+
+        // ---------------- Cerrar ----------------
 
         const closeButton = this.add.image(
-            230, 290,
+            230, 295,
             "Botón Cerrar"
         ).setDisplaySize(180, 60).setInteractive({ useHandCursor: true });
 
@@ -1618,7 +1738,9 @@ export class GameScene extends Phaser.Scene {
 
             popup.destroy();
             this.craftingPopup = null;
-            this.toolReplacementPopup = null;
+            this.craftingFeedback = null;
+            this.craftReplacement = null;
+            this.refreshCraftingToolbelt = null;
         });
 
         popup.add(closeButton);
@@ -1631,118 +1753,131 @@ export class GameScene extends Phaser.Scene {
             return;
         }
 
+        // Elegir otra receta cancela una sustitución pendiente.
+        this.craftReplacement = null;
+
+        const player = this.gameState.currentPlayer;
+
+        // Herramienta de domesticación y ya hay una equipada: pedir confirmación.
+        if (item.type === 1 && player.tamingSlot && hasEnoughResources(player, item.cost)) {
+            this.confirmTamingReplacement(item);
+            return;
+        }
+
         const result = this.act({ type: "craft", itemName: item.name, slotIndex: null });
 
-        // Si el cinturón está lleno, solicitar un reemplazo.
+        // Cinturón lleno: se elige la ranura directamente en el cinturón del menú.
         if (result.requiresSlotChoice) {
-
-            this.showToolReplacementPopup(item);
-
+            this.craftReplacement = item;
+            this.showCraftingFeedback(
+                "Cinturón lleno: elige abajo qué herramienta reemplazar.",
+                "#facc15"
+            );
+            this.refreshCraftingToolbelt?.();
             return;
         }
 
         this.handleCraftingResult(result);
     }
 
-    
-    showToolReplacementPopup(item) {
-
-        // Eliminar una ventana anterior.
-        if (this.toolReplacementPopup) {
-            this.toolReplacementPopup.destroy();
-        }
-
-        const popup = this.add.container(800, 450);
-        popup.setDepth(1100);
-        this.toolReplacementPopup = popup;
-
-        const background = this.add.rectangle(
-            0, 0,
-            500, 350,
-            0x171923,
-            1
-        ).setStrokeStyle(2, 0x78839c)
-        .setInteractive();
-
-        popup.add(background);
-
-        const title = this.add.text(
-            0, -135,
-            "CINTURÓN DE HERRAMIENTAS LLENO",
-            {
-                fontSize: "20px",
-                color: "#ffffff",
-                fontStyle: "bold"
-            }
-        ).setOrigin(0.5);
-
-        popup.add(title);
-
-        const description = this.add.text(
-            0, -100,
-            `Selecciona qué herramienta reemplazar por ${item.name}:`,
-            {
-                fontSize: "13px",
-                color: "#cbd5e1",
-                align: "center"
-            }
-        ).setOrigin(0.5);
-
-        popup.add(description);
+    // Popup pequeño: ¿reemplazar la herramienta del Espacio de Domesticación?
+    confirmTamingReplacement(item) {
 
         const player = this.gameState.currentPlayer;
 
-        player.toolbelt.forEach((tool, index) => {
+        this.craftConfirm?.destroy();
 
-            const y = -45 + index * 65;
+        const popup = this.add.container(800, 450).setDepth(1100);
+        this.craftConfirm = popup;
 
-            const option = this.add.rectangle(
-                0, y,
-                400, 50,
-                0x343b4c
-            ).setInteractive({ useHandCursor: true });
+        const overlay = this.add.rectangle(0, 0, 1600, 900, 0x000000, 0.45).setInteractive();
 
-            const optionText = this.add.text(
-                0, y,
-                `${index + 1}. ${tool.name}`,
-                {
-                    fontSize: "16px",
-                    color: "#ffffff"
-                }
-            ).setOrigin(0.5);
+        const box = this.add.rectangle(0, 0, 440, 160, 0x171923, 0.98)
+            .setStrokeStyle(2, 0x78839c)
+            .setInteractive();
 
-            popup.add(option);
-            popup.add(optionText);
-
-            option.on("pointerdown", () => {
-
-                // Intentar fabricar reemplazando la herramienta elegida.
-                const result = this.act({ type: "craft", itemName: item.name, slotIndex: index });
-
-                popup.destroy();
-                this.toolReplacementPopup = null;
-
-                this.handleCraftingResult(result);
-            });
-        });
-
-        // Cancelar el reemplazo.
-        const cancelButton = this.add.text(
-            0, 125,
-            "[ Cancelar ]",
+        const text = this.add.text(
+            0, -30,
+            `Ya tienes ${player.tamingSlot.name} en el Espacio de Domesticación.\n¿Quieres reemplazarla por ${item.name}?`,
             {
-                fontSize: "16px",
-                color: "#ff9999"
+                fontSize: "15px",
+                color: "#ffffff",
+                align: "center",
+                wordWrap: { width: 400 }
             }
-        ).setOrigin(0.5).setInteractive({ useHandCursor: true });
+        ).setOrigin(0.5);
 
-        cancelButton.on("pointerdown", () => {
+        popup.add([overlay, box, text]);
+
+        const addButton = (x, label, color, action) => {
+
+            const background = this.add.rectangle(x, 48, 150, 40, 0x343b4c)
+                .setStrokeStyle(2, color)
+                .setInteractive({ useHandCursor: true });
+
+            const caption = this.add.text(x, 48, label, {
+                fontSize: "15px",
+                color: "#ffffff",
+                fontStyle: "bold"
+            }).setOrigin(0.5);
+
+            background.on("pointerdown", action);
+            popup.add([background, caption]);
+        };
+
+        addButton(-85, "REEMPLAZAR", 0x7CFC90, () => {
 
             popup.destroy();
-            this.toolReplacementPopup = null;
+            this.craftConfirm = null;
+
+            if (!this.canActNow()) {
+                return;
+            }
+
+            const result = this.act({ type: "craft", itemName: item.name, slotIndex: null });
+            this.handleCraftingResult(result);
         });
 
-        popup.add(cancelButton);
+        addButton(85, "CANCELAR", 0xff7777, () => {
+            popup.destroy();
+            this.craftConfirm = null;
+        });
+    }
+
+    // Se eligió la ranura del cinturón que será reemplazada.
+    confirmToolReplacement(item, slotIndex) {
+
+        if (!this.canActNow()) {
+            return;
+        }
+
+        this.craftReplacement = null;
+
+        const result = this.act({ type: "craft", itemName: item.name, slotIndex });
+
+        this.handleCraftingResult(result);
+    }
+
+    showCraftingFeedback(text, color) {
+
+        if (!this.craftingPopup || !this.craftingPopup.active) {
+            return;
+        }
+
+        this.craftingFeedback?.destroy();
+
+        this.craftingFeedback = this.add.text(
+            0, 352,
+            text,
+            {
+                fontSize: "14px",
+                color,
+                align: "center",
+                wordWrap: { width: 850 }
+            }
+        ).setOrigin(0.5);
+
+        this.craftingPopup.add(this.craftingFeedback);
     }
 
     handleCraftingResult(result) {
@@ -1751,27 +1886,10 @@ export class GameScene extends Phaser.Scene {
             return;
         }
 
-        // Eliminar el mensaje anterior.
-        if (this.craftingFeedback) {
-            this.craftingFeedback.destroy();
-        }
-
-        const messageColor = result.success
-            ? "#7CFC90"
-            : "#ff7777";
-
-        this.craftingFeedback = this.add.text(
-            0, 325,
+        this.showCraftingFeedback(
             result.message,
-            {
-                fontSize: "14px",
-                color: messageColor,
-                align: "center",
-                wordWrap: { width: 850 }
-            }
-        ).setOrigin(0.5);
-
-        this.craftingPopup.add(this.craftingFeedback);
+            result.success ? "#7CFC90" : "#ff7777"
+        );
 
         if (result.success) {
             this.updateResourceDisplay();
@@ -1780,6 +1898,9 @@ export class GameScene extends Phaser.Scene {
         } else {
             console.warn("No se pudo fabricar:", result.message);
         }
+
+        // El cinturón del menú cambió (o hay que salir del modo reemplazo).
+        this.refreshCraftingToolbelt?.();
     }
 
     //Actualiza todo lo relacionado con los valores mostrados en la interfaz
@@ -2476,6 +2597,7 @@ export class GameScene extends Phaser.Scene {
         }).setOrigin(0.5);
 
         this.drawDesyncWarning();
+        this.drawWaitingTurnNotice();
     }
 
     // Eliminar todos los elementos visuales para volver a dibujarlos.
@@ -2886,6 +3008,21 @@ export class GameScene extends Phaser.Scene {
                 continue;
             }
 
+            // Estado aplicado al colocarse (ID 77).
+            if (event.type === "status") {
+                this.showStatusEvent(event, {
+                    base: new Map([[event.creature, position]]),
+                    cards: new Map()
+                });
+                continue;
+            }
+
+            // Zonas del rival intercambiadas (ID 71).
+            if (event.type === "swap") {
+                this.showFloatingMessage("¡Las zonas del rival se intercambiaron!", "#facc15");
+                continue;
+            }
+
             if (event.type !== "stats") {
                 continue;
             }
@@ -3245,6 +3382,38 @@ export class GameScene extends Phaser.Scene {
         });
     }
 
+    // Aviso parpadeante en medio de la pantalla cuando no es mi turno.
+    drawWaitingTurnNotice() {
+
+        this.waitingTurnText = null;
+
+        if (!this.online || this.isMyTurn() || this.gameState.gameOver) {
+            return;
+        }
+
+        const text = this.add.text(
+            800, 450,
+            `Turno de ${this.getPlayerName(this.player2)}, esperando...`,
+            {
+                fontSize: "30px",
+                color: "#ffffff",
+                fontStyle: "bold",
+                stroke: "#000000",
+                strokeThickness: 5
+            }
+        ).setOrigin(0.5).setDepth(30);
+
+        this.tweens.add({
+            targets: text,
+            alpha: { from: 1, to: 0.25 },
+            duration: 800,
+            yoyo: true,
+            repeat: -1
+        });
+
+        this.waitingTurnText = text;
+    }
+
     drawTurnIndicator() {
 
         this.turnIndicator = this.add.text(
@@ -3325,9 +3494,15 @@ export class GameScene extends Phaser.Scene {
 
             if (this.online) {
                 // Si ahora me toca a mí, mis cartas robadas se animan.
-                this.playDrawAnimation();
+                this.playDrawAnimation()
+                    .then(() => this.showTurnReveal())
+                    .catch(error => console.error(error));
             } else {
-                this.showTurnCurtain(() => this.playDrawAnimation());
+                this.showTurnCurtain(() =>
+                    this.playDrawAnimation()
+                        .then(() => this.showTurnReveal())
+                        .catch(error => console.error(error))
+                );
             }
 
             // Lo que el rival hizo mientras se animaba.
@@ -3698,6 +3873,15 @@ export class GameScene extends Phaser.Scene {
         await this.playCostAbilities(result.abilityEvents ?? [], "onCombatStart", snapshot);
         await this.playCostAbilities(result.abilityEvents ?? [], "onBeforeAttack", snapshot);
 
+        // Estados aplicados antes de atacar (ID 80).
+        for (const ability of (result.abilityEvents ?? [])) {
+
+            if (ability.type === "status" && ability.trigger === "onBeforeAttack") {
+                this.showStatusEvent(ability, snapshot);
+                await this.wait(500);
+            }
+        }
+
         const events = this.buildCombatEvents(result);
 
         // 1. Todas las líneas de luz apuntan a su objetivo.
@@ -3777,7 +3961,7 @@ export class GameScene extends Phaser.Scene {
                     event.hits.some(h => h.isAttack && h.from.creature === ability.creature);
 
                 if (isHit) {
-                    this.showAbilityGains(ability, snapshot);
+                    this.showAbilityEvent(ability, snapshot);
                 }
             }
 
@@ -3862,15 +4046,18 @@ export class GameScene extends Phaser.Scene {
                 }
             }
 
-            // Estado que deja una carta al ser derrotada (ID 17).
+            // Lo que deja una carta al ser derrotada: estados (ID 17, 73) o recorte de Ataque (ID 69).
             for (const ability of (result.abilityEvents ?? [])) {
 
                 if (
-                    ability.type === "status" &&
                     ability.trigger === "onKilledBy" &&
                     dying.some(d => d.creature === ability.source)
                 ) {
-                    this.showStatusEvent(ability, snapshot);
+                    if (ability.type === "status") {
+                        this.showStatusEvent(ability, snapshot);
+                    } else if (ability.type === "stats") {
+                        this.showStatsEvent(ability, snapshot);
+                    }
                 }
             }
         }
@@ -4166,6 +4353,9 @@ export class GameScene extends Phaser.Scene {
 
     // Capa que bloquea el tablero y permite omitir las animaciones.
     beginAnimationLayer() {
+
+        // Durante las animaciones el aviso estorba.
+        this.waitingTurnText?.setVisible(false);
 
         this.combatAnimating = true;
         this.skipCombat = false;
@@ -5279,6 +5469,35 @@ export class GameScene extends Phaser.Scene {
             this.cardPreview.destroy();
             this.cardPreview = null;
         }
+    }
+
+    // ID 75: carta del rival revelada al empezar mi turno (se cierra con un clic).
+    showTurnReveal() {
+
+        const reveal = this.gameState.reveal;
+
+        // Solo la ve quien tiene la habilidad (en online, el rival no ve nada).
+        if (!reveal || reveal.playerId !== this.player1.id || this.gameState.gameOver) {
+            return;
+        }
+
+        this.gameState.reveal = null;   // se muestra una sola vez
+
+        this.showCardPreview(reveal.card, "creature");
+
+        this.cardPreview?.add(
+            this.add.text(
+                800, 36,
+                `${reveal.source.name} reveló una carta de la mano de ${this.getPlayerName(this.player2)}`,
+                {
+                    fontSize: "20px",
+                    color: "#facc15",
+                    fontStyle: "bold",
+                    stroke: "#000000",
+                    strokeThickness: 3
+                }
+            ).setOrigin(0.5)
+        );
     }
 
     // Redibujar todo lo que puede cambiar al pasar de turno.

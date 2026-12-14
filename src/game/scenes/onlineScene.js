@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import { getSocket, disconnectSocket, request } from "../network";
+import { DECK_OPTIONS } from "../decks";
 
 const MAX_NAME_LENGTH = 12;
 const CODE_LENGTH = 4;
@@ -12,7 +13,11 @@ const ERROR_MESSAGES = {
     TOO_MANY: "Demasiados intentos fallidos. Espera un momento.",
     SERVER_BUSY: "El servidor está ocupado. Inténtalo en un momento.",
     TIMEOUT: "El servidor no respondió. Inténtalo de nuevo.",
-    OFFLINE: "No hay conexión con el servidor."
+    OFFLINE: "No hay conexión con el servidor.",
+    NOT_HOST: "Solo el anfitrión puede iniciar la partida.",
+    NOT_READY: "Necesitas un rival para empezar.",
+    ALREADY_STARTED: "La partida ya empezó.",
+    INVALID_DECK: "Ese mazo no está disponible."
 };
 
 export class OnlineScene extends Phaser.Scene {
@@ -94,6 +99,7 @@ export class OnlineScene extends Phaser.Scene {
                         socket: this.socket,
                         seed: data.seed,
                         firstPlayerIndex: data.firstPlayerIndex,
+                        decks: data.decks,
                         myIndex: data.youIndex
                     }
                 });
@@ -119,16 +125,18 @@ export class OnlineScene extends Phaser.Scene {
                 }
             },
 
-            // Los dos jugadores están en la sala.
-            "room:ready": (data) => {
+            // Cambió quién está en la sala (entró o salió alguien).
+            "room:lobby": (data) => {
                 this.room = data;
-                this.showView("ready");
+                this.setMessage("");
+                this.showView("lobby");
             },
 
+            // Solo ocurre cuando el anfitrión cierra la sala.
             "room:opponentLeft": () => {
                 this.room = null;
                 this.showView("main");
-                this.setMessage("Tu rival abandonó la sala.");
+                this.setMessage("El anfitrión cerró la sala.");
             },
 
             "room:expired": () => {
@@ -180,6 +188,8 @@ export class OnlineScene extends Phaser.Scene {
 
     showView(view) {
 
+        this.tweens.killAll();
+        this.deckMenu = null;
         this.viewObjects.forEach(object => object.destroy());
         this.viewObjects = [];
         this.inputs = [];
@@ -188,8 +198,7 @@ export class OnlineScene extends Phaser.Scene {
 
         if (view === "main") this.buildMainView();
         if (view === "join") this.buildJoinView();
-        if (view === "waiting") this.buildWaitingView();
-        if (view === "ready") this.buildReadyView();
+        if (view === "lobby") this.buildLobbyView();
 
         this.refreshInputs();
     }
@@ -228,65 +237,93 @@ export class OnlineScene extends Phaser.Scene {
         });
     }
 
-    buildWaitingView() {
+    // Sala de espera: la ven el anfitrión (desde que crea la sala) y el invitado.
+    buildLobbyView() {
 
-        this.addLabel(800, 260, "CÓDIGO DE TU SALA");
+        const room = this.room;
+        const isHost = room.youIndex === 0;
+        const hasRival = room.players.length === 2;
 
-        this.track(this.add.text(800, 350, this.room.code, {
-            fontSize: "110px",
+        this.addLabel(800, 215, "CÓDIGO DE LA SALA");
+
+        this.track(this.add.text(800, 295, room.code, {
+            fontSize: "96px",
             color: "#7CFC90",
             fontStyle: "bold"
         }).setOrigin(0.5));
 
-        this.track(this.add.text(800, 440, "Comparte este código con tu rival.", {
-            fontSize: "18px",
-            color: "#cbd5e1"
-        }).setOrigin(0.5));
+        // Los dos jugadores: anfitrión arriba, rival abajo.
+        [
+            { y: 400, role: "ANFITRIÓN", player: room.players[0], index: 0 },
+            { y: 460, role: "RIVAL", player: room.players[1], index: 1 }
+        ].forEach(({ y, role, player, index }) => {
 
-        const waiting = this.track(this.add.text(800, 490, "Esperando rival...", {
-            fontSize: "20px",
-            color: "#facc15"
-        }).setOrigin(0.5));
+            this.track(this.add.rectangle(800, y, 520, 48, 0x252a38)
+                .setStrokeStyle(1, player ? 0x7CFC90 : 0x78839c));
 
-        this.tweens.add({
-            targets: waiting,
-            alpha: { from: 1, to: 0.3 },
-            duration: 800,
-            yoyo: true,
-            repeat: -1
+            this.track(this.add.text(556, y, role, {
+                fontSize: "13px",
+                color: "#94a3b8",
+                fontStyle: "bold"
+            }).setOrigin(0, 0.5));
+
+            const label = player
+                ? `${player.name}${index === room.youIndex ? "  (tú)" : ""}`
+                : "Esperando rival...";
+
+            const text = this.track(this.add.text(690, y, label, {
+                fontSize: "22px",
+                color: player ? "#ffffff" : "#facc15",
+                fontStyle: "bold"
+            }).setOrigin(0, 0.5));
+
+            // Cada jugador ve solo SU botón de mazo.
+            if (player && index === room.youIndex) {
+                this.addDeckSelector(1165, y, room);
+            }
+
+            if (!player) {
+                this.tweens.add({
+                    targets: text,
+                    alpha: { from: 1, to: 0.3 },
+                    duration: 800,
+                    yoyo: true,
+                    repeat: -1
+                });
+            }
         });
 
-        this.addButton(580, "COPIAR CÓDIGO", true, () => this.copyCode());
-        this.addButton(655, "CANCELAR", false, () => this.leaveRoom());
-    }
+        if (isHost) {
 
-    buildReadyView() {
+            this.addButton(560, "INICIAR PARTIDA", true, () => this.startMatch(), hasRival);
 
-        this.track(this.add.text(800, 270, "¡RIVAL CONECTADO!", {
-            fontSize: "44px",
-            color: "#7CFC90",
-            fontStyle: "bold"
-        }).setOrigin(0.5));
+            if (!hasRival) {
+                this.track(this.add.text(800, 597, "Necesitas un rival para empezar.", {
+                    fontSize: "12px",
+                    color: "#94a3b8"
+                }).setOrigin(0.5));
+            }
 
-        this.track(this.add.text(800, 370,
-            `${this.room.you.name}   vs   ${this.room.opponent.name}`, {
-                fontSize: "36px",
-                color: "#ffffff",
-                fontStyle: "bold"
+            this.addButton(635, "COPIAR CÓDIGO", false, () => this.copyCode());
+            this.addButton(710, "SALIR DE LA SALA", false, () => this.leaveRoom());
+
+        } else {
+
+            const waiting = this.track(this.add.text(800, 560, "Esperando a que el anfitrión inicie la partida...", {
+                fontSize: "18px",
+                color: "#facc15"
             }).setOrigin(0.5));
 
-        this.track(this.add.text(800, 450, `Sala ${this.room.code}`, {
-            fontSize: "18px",
-            color: "#94a3b8"
-        }).setOrigin(0.5));
+            this.tweens.add({
+                targets: waiting,
+                alpha: { from: 1, to: 0.3 },
+                duration: 800,
+                yoyo: true,
+                repeat: -1
+            });
 
-        this.track(this.add.text(800, 530,
-            "...", {
-                fontSize: "16px",
-                color: "#cbd5e1"
-            }).setOrigin(0.5));
-
-        this.addButton(630, "SALIR DE LA SALA", false, () => this.leaveRoom());
+            this.addButton(650, "SALIR DE LA SALA", false, () => this.leaveRoom());
+        }
     }
 
     // ------------------------------------------------------------------
@@ -316,17 +353,23 @@ export class OnlineScene extends Phaser.Scene {
         this.inputs.push({ field, placeholder, box, text });
     }
 
-    addButton(y, label, primary, onClick) {
+    addButton(y, label, primary, onClick, enabled = true) {
 
         const button = this.track(this.add.rectangle(800, y, 340, 56, 0x343b4c)
-            .setStrokeStyle(2, primary ? 0x7CFC90 : 0x78839c)
-            .setInteractive({ useHandCursor: true }));
+            .setStrokeStyle(2, !enabled ? 0x3a4152 : primary ? 0x7CFC90 : 0x78839c));
 
         this.track(this.add.text(800, y, label, {
             fontSize: "20px",
-            color: "#ffffff",
+            color: enabled ? "#ffffff" : "#64748b",
             fontStyle: "bold"
         }).setOrigin(0.5));
+
+        // Un botón desactivado se ve pero no responde.
+        if (!enabled) {
+            return;
+        }
+
+        button.setInteractive({ useHandCursor: true });
 
         button.on("pointerover", () => button.setFillStyle(0x4a5368));
         button.on("pointerout", () => button.setFillStyle(0x343b4c));
@@ -458,9 +501,15 @@ export class OnlineScene extends Phaser.Scene {
             return;
         }
 
+        // El servidor enviará "room:lobby" con el estado completo.
         this.setMessage("");
-        this.room = { code: result.code };
-        this.showView("waiting");
+        this.room = {
+            code: result.code,
+            youIndex: 0,
+            deckId: DECK_OPTIONS[0].id,
+            players: [{ name: this.getName() }]
+        };
+        this.showView("lobby");
     }
 
     async joinRoom() {
@@ -488,7 +537,7 @@ export class OnlineScene extends Phaser.Scene {
             return;
         }
 
-        // Si todo sale bien, el servidor avisa con "room:ready" y esa
+        // Si todo sale bien, el servidor avisa con "room:lobby" y esa
         // pantalla se encarga del resto.
         if (!result.ok) {
             this.setMessage(ERROR_MESSAGES[result.error] ?? "No se pudo unir a la sala.");
@@ -496,6 +545,107 @@ export class OnlineScene extends Phaser.Scene {
         }
 
         this.setMessage("");
+    }
+
+    // Botón para preseleccionar el mazo (solo el propio).
+    addDeckSelector(x, y, room) {
+
+        const current = DECK_OPTIONS.find(deck => deck.id === room.deckId) ?? DECK_OPTIONS[0];
+
+        const button = this.track(this.add.rectangle(x, y, 190, 48, 0x343b4c)
+            .setStrokeStyle(1, 0x78839c)
+            .setInteractive({ useHandCursor: true }));
+
+        this.track(this.add.text(x, y - 11, "MAZO", {
+            fontSize: "10px",
+            color: "#94a3b8",
+            fontStyle: "bold"
+        }).setOrigin(0.5));
+
+        this.track(this.add.text(x, y + 7, `${current.name} ▼`, {
+            fontSize: "16px",
+            color: "#ffffff",
+            fontStyle: "bold"
+        }).setOrigin(0.5));
+
+        button.on("pointerover", () => button.setFillStyle(0x4a5368));
+        button.on("pointerout", () => button.setFillStyle(0x343b4c));
+        button.on("pointerdown", () => this.toggleDeckMenu(x, y, room));
+    }
+
+    // Lista desplegable con los mazos disponibles.
+    toggleDeckMenu(x, y, room) {
+
+        if (this.deckMenu) {
+            this.deckMenu.destroy();
+            this.deckMenu = null;
+            return;
+        }
+
+        const menu = this.track(this.add.container(0, 0));
+        this.deckMenu = menu;
+
+        DECK_OPTIONS.forEach((deck, index) => {
+
+            const optionY = y + 50 + index * 44;
+            const selected = deck.id === room.deckId;
+
+            const row = this.add.rectangle(x, optionY, 190, 40, selected ? 0x343b4c : 0x252a38)
+                .setStrokeStyle(1, selected ? 0x7CFC90 : 0x78839c)
+                .setInteractive({ useHandCursor: true });
+
+            const label = this.add.text(x, optionY, deck.name, {
+                fontSize: "16px",
+                color: "#ffffff",
+                fontStyle: selected ? "bold" : "normal"
+            }).setOrigin(0.5);
+
+            row.on("pointerdown", () => {
+                this.deckMenu?.destroy();
+                this.deckMenu = null;
+                this.chooseDeck(deck.id);
+            });
+
+            menu.add([row, label]);
+        });
+    }
+
+    // El servidor responde con "room:lobby" (con el mazo ya guardado).
+    async chooseDeck(deckId) {
+
+        if (deckId === this.room?.deckId) {
+            return;
+        }
+
+        const result = await request(this.socket, "room:deck", { deckId });
+
+        if (!this.sys.isActive() || result.ok) {
+            return;
+        }
+
+        this.setMessage(ERROR_MESSAGES[result.error] ?? "No se pudo cambiar el mazo.");
+    }
+
+    // El anfitrión inicia la partida. El servidor responde con "game:start".
+    async startMatch() {
+
+        if (this.busy || this.room?.players.length < 2) {
+            return;
+        }
+
+        this.busy = true;
+
+        const result = await request(this.socket, "room:start", {});
+
+        this.busy = false;
+
+        if (!this.sys.isActive()) {
+            return;
+        }
+
+        if (!result.ok) {
+            this.setMessage(ERROR_MESSAGES[result.error] ?? "No se pudo iniciar la partida.");
+        }
     }
 
     leaveRoom() {

@@ -1,5 +1,6 @@
 import { createPlayer } from "./player";
 import { generateDeck, shuffle } from "./generateDeck";
+import { buildDeck } from "./decks";
 import { loadCreatures } from "./creatures/loadCreatures";
 import { loadCraftingData } from "./tools/loadCraftingData";
 import { setupInitialToolbelt } from "./setupToolbelt";
@@ -32,7 +33,7 @@ const PRODUCTION_ZONE_CAPACITY = 3;
 const TAMING_CAPACITY = 2;
 
 // Crear y preparar una nueva partida.
-export async function gameStart({ seed = null, firstPlayerIndex: forcedFirst = null } = {}) {
+export async function gameStart({ seed = null, firstPlayerIndex: forcedFirst = null, decks = [] } = {}) {
 
     // Con la misma semilla, los dos jugadores obtienen la misma partida.
     setSeed(seed ?? Math.floor(Math.random() * 2 ** 32));
@@ -47,13 +48,13 @@ export async function gameStart({ seed = null, firstPlayerIndex: forcedFirst = n
     const creatures = await loadCreatures();
     const items = await loadCraftingData();
 
-    // 3. Generar los mazos.
-    for (const player of players) {
-        player.deck = generateDeck(creatures);
+    // 3. Generar los mazos (cada jugador usa el que eligió; por defecto, el procedural).
+    players.forEach((player, index) => {
+        player.deck = buildDeck(decks[index], creatures);
 
         // Guardar una copia del mazo original.
         player.originalDeck = [...player.deck];
-    }
+    });
 
     // 4. Asignar herramientas iniciales.
     for (const player of players) {
@@ -86,6 +87,7 @@ export async function gameStart({ seed = null, firstPlayerIndex: forcedFirst = n
         roundNumber: 0,
         gameOver: false,
         winner: null,
+        reveal: null,
     };
 
     // El primer turno de la partida no roba carta.
@@ -581,7 +583,7 @@ function validateDestination(player, zone, slotIndex) {
 }
 
 // Colocar una criatura ya domesticada en su zona.
-function placeCreature(player, creature, zone, slotIndex) {
+function placeCreature(gameState, player, creature, zone, slotIndex) {
 
     // Valores originales, para restaurarlos al ir al Cementerio.
     creature.baseAttack ??= Number(creature.attack);
@@ -594,7 +596,7 @@ function placeCreature(player, creature, zone, slotIndex) {
 
     // La criatura ya está en el tablero: ahora sí cuenta para las copias.
     const abilityEvents = [
-        ...triggerAbilities(creature, "onEnterBoard", { owner: player }),
+        ...triggerAbilities(creature, "onEnterBoard", { owner: player, gameState }),
         ...refreshAuras(player)
     ];
 
@@ -708,7 +710,7 @@ export function placeTamedCreature(gameState, zone, slotIndex = null, creature =
     player.tamingTargets[tamingIndex] = null;
     clearTamingState(creature);
 
-    const { slot: placedSlot, abilityEvents } = placeCreature(player, creature, zone, slotIndex);
+    const { slot: placedSlot, abilityEvents } = placeCreature(gameState, player, creature, zone, slotIndex);
 
     player.hasPlacedCreature = true;
 
@@ -771,7 +773,7 @@ export function placeFirstCreature(gameState, handIndex, zone, slotIndex = null)
 
     player.hand.splice(handIndex, 1);
 
-    const { slot: placedSlot, abilityEvents } = placeCreature(player, creature, zone, slotIndex);
+    const { slot: placedSlot, abilityEvents } = placeCreature(gameState, player, creature, zone, slotIndex);
 
     player.hasPlacedCreature = true;
 
@@ -1157,7 +1159,8 @@ export function resolveBattlefieldCombat(gameState) {
         abilityEvents.push(...triggerAbilities(attack.attacker, "onHit", {
             gameState,
             owner,
-            victim: attack.target   // criatura o jugador
+            victim: attack.target,   // criatura o jugador
+            damage: attack.damage    // <-- NUEVO
         }));
 
         // Habilidades "al ser golpeado": reaccionan al agresor.
@@ -1384,6 +1387,28 @@ export function toolCardBreaks(player, zone, space = null) {
     };
 }
 
+// ID 75: al empezar el turno, una carta al azar de la mano rival se revela a su dueña.
+// Una sola vez por turno, sin importar cuántas criaturas tengan la habilidad.
+function pickTurnReveal(gameState, player) {
+
+    const rival = gameState.players.find(p => p !== player);
+
+    const source = player.battlefield.find(card =>
+        card &&
+        Number(card.health) > 0 &&
+        canAct(card) &&
+        hasAbilityTemplate(card, "revealOpponentCard")
+    );
+
+    if (!source || !rival || rival.hand.length === 0) {
+        return null;
+    }
+
+    // random() (no Math.random): los dos clientes eligen la misma carta.
+    const card = rival.hand[Math.floor(random() * rival.hand.length)];
+
+    return { playerId: player.id, card, source };
+}
 
 // Finalizar el turno y pasar al siguiente jugador.
 export function endTurn(gameState, nextPlayerIndex = null) {
@@ -1400,6 +1425,9 @@ export function endTurn(gameState, nextPlayerIndex = null) {
 
     // Los turnos posteriores sí roban una carta.
     startTurn(gameState.currentPlayer, true);
+
+    // ID 75: se decide tras robar carta.
+    gameState.reveal = pickTurnReveal(gameState, gameState.currentPlayer);
 
     return gameState;
 }

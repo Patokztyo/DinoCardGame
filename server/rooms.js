@@ -1,3 +1,5 @@
+import { DECK_IDS, DEFAULT_DECK } from "./deckIds.js";
+
 // Gestor de salas: puro (sin red), para poder probarlo fácilmente.
 // Una sala tiene un código de 4 caracteres y hasta 2 jugadores.
 
@@ -47,7 +49,7 @@ export function createRoomManager({ now = Date.now, random = Math.random } = {})
             code,
             status: "waiting",
             createdAt: now(),
-            players: [{ id: playerId, name }]
+            players: [{ id: playerId, name, deckId: DEFAULT_DECK }]
         };
 
         rooms.set(code, room);
@@ -78,15 +80,69 @@ export function createRoomManager({ now = Date.now, random = Math.random } = {})
             return { ok: false, error: "FULL" };
         }
 
-        room.players.push({ id: playerId, name });
+        room.players.push({ id: playerId, name, deckId: DEFAULT_DECK });
         room.status = "ready";
         roomOf.set(playerId, code);
 
         return { ok: true, room };
     }
 
-    // Un jugador sale (o se desconecta). Por ahora la sala se cierra
-    // y se avisa al otro jugador. Devuelve null si no estaba en ninguna.
+    // Un jugador elige su mazo (solo antes de empezar).
+    function setDeck(playerId, deckId) {
+
+        const code = roomOf.get(playerId);
+        const room = code ? rooms.get(code) : null;
+        const player = room?.players.find(other => other.id === playerId);
+
+        if (!player) {
+            return { ok: false, error: "NOT_FOUND" };
+        }
+
+        if (room.started) {
+            return { ok: false, error: "ALREADY_STARTED" };
+        }
+
+        if (!DECK_IDS.includes(deckId)) {
+            return { ok: false, error: "INVALID_DECK" };
+        }
+
+        player.deckId = deckId;
+
+        return { ok: true, room };
+    }
+
+    // El anfitrión (el que creó la sala) inicia la partida.
+    function start(playerId) {
+
+        const code = roomOf.get(playerId);
+        const room = code ? rooms.get(code) : null;
+
+        if (!room) {
+            return { ok: false, error: "NOT_FOUND" };
+        }
+
+        if (room.players[0].id !== playerId) {
+            return { ok: false, error: "NOT_HOST" };
+        }
+
+        if (room.started) {
+            return { ok: false, error: "ALREADY_STARTED" };
+        }
+
+        if (room.players.length < 2) {
+            return { ok: false, error: "NOT_READY" };
+        }
+
+        room.started = true;
+        room.status = "playing";
+
+        return { ok: true, room };
+    }
+
+    // Un jugador sale (o se desconecta). Devuelve null si no estaba en ninguna.
+    //  - Si es el invitado y la partida no empezó (lobby): la sala sigue
+    //    abierta esperando otro rival (closed: false).
+    //  - En cualquier otro caso la sala se cierra (closed: true).
     function leave(playerId) {
 
         const code = roomOf.get(playerId);
@@ -102,6 +158,17 @@ export function createRoomManager({ now = Date.now, random = Math.random } = {})
             return null;
         }
 
+        const isGuest = room.players.length === 2 && room.players[1].id === playerId;
+
+        if (isGuest && !room.started) {
+
+            room.players.pop();
+            room.status = "waiting";
+            room.createdAt = now();   // el tiempo de espera vuelve a empezar
+
+            return { room, others: [room.players[0]], closed: false };
+        }
+
         const others = room.players.filter(player => player.id !== playerId);
 
         for (const other of others) {
@@ -110,7 +177,7 @@ export function createRoomManager({ now = Date.now, random = Math.random } = {})
 
         rooms.delete(code);
 
-        return { room, others };
+        return { room, others, closed: true };
     }
 
     // Borra las salas que llevan demasiado tiempo esperando rival.
@@ -137,6 +204,8 @@ export function createRoomManager({ now = Date.now, random = Math.random } = {})
     return {
         createRoom,
         joinRoom,
+        start,
+        setDeck,
         leave,
         sweep,
         getRoom: code => rooms.get(code) ?? null,

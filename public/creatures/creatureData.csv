@@ -53,17 +53,30 @@ Therizinosaurus,4,0,6,8,120,Terrestre,Jungla,4,,2,,,1,,,"Al derrotar a un objeti
 Amargasaurus,4,0,8,6,100,Terrestre,Desierto,2,,,3,,2,,,Aplica 3 [Quemadura] al objetivo.,51
 Mosasaurus,4,1,9,6,125,Acuático,Océano,,,2,,,,2,,Produce 3 [Carne] y 2 [Piel] al golpear a un enemigo.,52
 Trilobite,0,2,4,1,20,Acuático,Océano,,,,1,,,,,"Al colocarse en el tablero, produce 1 [Metal].",53
-Archaeopteryx,0,2,2,1,10,Aéreo,Secuoyas,,,,,,1,1,,"Al debilitarse, aumenta +3 [Salud] a los aliados [Aéreos] en el tablero.",54
+Archaeopteryx,0,2,2,1,10,Aéreo,Secuoyas,,,,,,1,1,,"Al debilitarse, aumenta +2 [Salud] a los aliados [Aéreos] en el tablero.",54
 Pteranodon,1,1,3,2,20,Aéreo,Playa,,,,,,,,,"Al colocarse en el tablero, aumenta +2 [Ataque] a los aliados [Aéreos] en el tablero.",55
 Pelagornis,2,1,4,2,20,Aéreo,Playa,,,,,2,,,1,Aumenta +250% [Daño] contra objetivos [Acuáticos].,56
 Eurypterid,2,1,4,2,25,Acuático,Océano,,,,1,,,1,,Aplica 3 [Veneno] al objetivo. Duplica el efecto contra objetivos [Terrestres].,57
-Megaraptor,3,1,5,5,75,Terrestre,Jungla,,,1,,,,2,,"Al estar en [Campo de Batalla], aumenta +2 [Ataque] y +2 [Salud] a los aliados cuyo nombre lleven ""Raptor"", excepto [Megaraptor].",58
-Shastasaurus,3,2,8,2,75,Acuático,Océano,,,3,,2,,,,"Al estar en [Campo de Batalla], aumenta +3 [Ataque] y +3 [Salud] a los [Ichthyosaurus] aliados.",59
+Megaraptor,3,1,5,5,75,Terrestre,Jungla,,,1,,,,2,,"Al estar en [Campo de Batalla], aumenta +2 [Ataque] y +2 [Salud] a los aliados con ""Raptor"" en su nombre, excepto [Megaraptor].",58
+Shastasaurus,3,2,7,3,75,Acuático,Océano,,,3,,2,,,,"Al estar en [Campo de Batalla], aumenta +3 [Ataque] y +3 [Salud] a los [Ichthyosaurus] aliados.",59
 Concavenator,2,1,5,3,45,Terrestre,Desierto,,,2,1,,,,,"Al terminar la ronda, los enemigos del mismo carril intercambian sus posiciones.",60
 Iguanodon,1,0,4,2,25,Terrestre,Jungla,1,,,,,1,,,"Al terminar la ronda, intercambia posición con su aliado en el mismo carril.",61
 Palaeoctopus,3,1,6,4,65,Acuático,Océano,,,,,1,,2,,"Al terminar la ronda, intercambia posición con su aliado en el mismo carril. Los enemigos del mismo carril hacen lo mismo.",62
 Fasolasuchus,3,1,6,4,80,Terrestre,Desierto,,3,,3,,,,,Aumenta +100% [Daño] contra objetivos del [Desierto].,63
 Megalosaurus,2,1,5,4,55,Terrestre,Jungla,,,,,,,2,,Antes de atacar si es ronda par aumenta +2 [Salud] y +3 [Ataque] durante el resto de la ronda.,64
 Beelzebufo,1,1,4,2,20,Acuático,Pantano,,,,,1,,2,,"Al ser golpeado, aplica 3 [Veneno] al agresor.",65
-Diplocaulus,1,1,2,2,15,Acuático,Pantano,,,1,,,,1,1,,66
+Diplocaulus,1,1,2,2,15,Acuático,Pantano,,,1,,,,1,1,Aumenta +1 los efectos de [Veneno] de los aliados.,66
 Dimetrodon,2,1,5,2,35,Terrestre,Pantano,,,2,,,,1,1,"Al estar en [Campo de Batalla], el equipo obtiene inmunidad a [Quemaduras] y [Congelamiento].",67
+Tapejara,2,1,5,2,35,Aéreo,Jungla,,,2,,,,2,,,68
+Sinomacrops,0,2,2,2,10,Aéreo,Jungla,,,,,,1,,,"Al debilitarse, reduce -1 [Ataque] al oponente que lo debilitó.",69
+Desmodus,2,1,4,5,55,Aéreo,Montaña,,,,,,,,,Aumenta [Salud] equivalente al 50% del [Daño] infligido.,70
+Tropeognathus,3,1,5,4,75,Aéreo,Montaña,,,2,1,,,,1,"Al colocarse en el tablero, intercambia las posiciones entre la [Zona de Producción] y [Campo de Batalla] del oponente.",71
+Quetzalcoatlus,4,1,8,5,110,Aéreo,Montaña,,,,,2,,2,3,"Al estar en [Campo de Batalla], aumenta +3 [Ataque] y +2 [Salud] a los aliados [Aéreos], excepto [Quetzalcoatlus].",72
+Meganeura,0,1,1,2,10,Aéreo,Pantano,,,1,,,,,,"Al debilitarse, aplica 2 [Veneno] al oponente que lo debilitó.",73
+Titanomyrma,0,2,2,1,15,Terrestre,Pradera,1,1,,,,,,,Produce 1 recurso aleatorio.,74
+Onyc,1,2,3,2,20,Aéreo,Montaña,,,,,,2,2,,"Al comienzo del turno y estar en el [Campo de Batalla], revela una carta aleatoria de la mano del oponente.",75
+Yi Ling,2,1,4,3,40,Aéreo,Secuoyas,1,,2,,,1,,,Aumenta +100% [Daño] contra objetivos [Terrestres].,76
+Cryolophosaurus,4,1,6,8,115,Terrestre,Tundra,,,2,,1,,3,,"Al colocarse en el tablero, aplica [Congelación] a las cartas enemigas de su carril.",77
+Thylacoleo,2,1,5,3,55,Terrestre,Secuoyas,,,3,,,,1,,"Aplica 2 [Quemadura] al objetivo, si es [Aéreo] también lo [Aturde].",78
+Arthropleura,3,2,7,2,90,Terrestre,Jungla,,,,,1,1,1,,Aplica 2 [Quemadura] y 3 [Veneno] al objetivo.,79
+Purlovia,2,1,5,3,45,Terrestre,Tundra,1,1,2,,,,,,Antes de atacar si es ronda impar [Aturde] a un objetivo aleatorio en el [Campo de Batalla].,80

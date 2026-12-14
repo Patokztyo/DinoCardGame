@@ -20,7 +20,7 @@ const VALIDATORS = {
     endTurn: () => true
 };
 
-export function createGameSession(playerIds, random = Math.random) {
+export function createGameSession(playerIds, random = Math.random, decks = playerIds.map(() => "procedural")) {
 
     const firstPlayerIndex = Math.floor(random() * 2);
 
@@ -28,6 +28,7 @@ export function createGameSession(playerIds, random = Math.random) {
         seed: Math.floor(random() * 2 ** 32),
         firstPlayerIndex,
         playerIds,
+        decks,
 
         // Copia del control de turnos de setupGame.js (endPlayerTurn):
         // al terminar la ronda, quien acaba de jugar empieza la siguiente.
@@ -100,6 +101,8 @@ export function createGameSession(playerIds, random = Math.random) {
         startPayload: playerId => ({
             seed: session.seed,
             firstPlayerIndex: session.firstPlayerIndex,
+            // Mazo de cada jugador (ambos navegadores necesitan generar los dos).
+            decks: session.decks,
             youIndex: playerIds.indexOf(playerId)
         })
     };

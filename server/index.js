@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { Server } from "socket.io";
 import { createRoomManager } from "./rooms.js";
 import { createGameSession } from "./game.js";
+import { DEFAULT_DECK } from "./deckIds.js";
 
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_NAME_LENGTH = 12;
@@ -60,25 +61,34 @@ function registerFailure(socketId) {
     entry.count++;
 }
 
-// Avisa a cada jugador de la sala con SU propia perspectiva.
-function announceReady(room) {
+// Estado del lobby, enviado a cada jugador con SU propia posición.
+// players[0] es el anfitrión (quien creó la sala).
+// deckId es solo el del jugador que recibe el mensaje: el del rival no se envía.
+function sendLobby(room, onlyPlayerId = null) {
 
-    for (const player of room.players) {
+    room.players.forEach((player, index) => {
 
-        const opponent = room.players.find(other => other.id !== player.id);
+        if (onlyPlayerId && player.id !== onlyPlayerId) {
+            return;
+        }
 
-        io.to(player.id).emit("room:ready", {
+        io.to(player.id).emit("room:lobby", {
             code: room.code,
-            you: { name: player.name },
-            opponent: { name: opponent.name }
+            youIndex: index,
+            deckId: player.deckId ?? DEFAULT_DECK,
+            players: room.players.map(other => ({ name: other.name }))
         });
-    }
+    });
 }
 
 // Crea la partida: el servidor solo decide la semilla y quién empieza.
 function startGame(room) {
 
-    room.game = createGameSession(room.players.map(player => player.id));
+    room.game = createGameSession(
+        room.players.map(player => player.id),
+        Math.random,
+        room.players.map(player => player.deckId ?? DEFAULT_DECK)
+    );
 
     for (const player of room.players) {
 
@@ -101,6 +111,12 @@ function leaveRoom(socket) {
 
     socket.leave(result.room.code);
 
+    // El invitado salió del lobby: el anfitrión sigue en su sala.
+    if (!result.closed) {
+        sendLobby(result.room);
+        return;
+    }
+
     for (const other of result.others) {
         io.to(other.id).emit("room:opponentLeft");
         io.sockets.sockets.get(other.id)?.leave(result.room.code);
@@ -122,6 +138,8 @@ io.on("connection", (socket) => {
 
         socket.join(result.room.code);
         reply({ ok: true, code: result.room.code });
+
+        sendLobby(result.room);
     });
 
     socket.on("room:join", (payload, ack) => {
@@ -144,7 +162,36 @@ io.on("connection", (socket) => {
         socket.join(result.room.code);
         reply({ ok: true, code: result.room.code });
 
-        announceReady(result.room);
+        sendLobby(result.room);
+    });
+
+    // Cada jugador elige SU mazo; el rival no ve cuál es.
+    socket.on("room:deck", (payload, ack) => {
+
+        const reply = typeof ack === "function" ? ack : () => {};
+        const result = rooms.setDeck(socket.id, payload?.deckId);
+
+        if (!result.ok) {
+            reply({ ok: false, error: result.error });
+            return;
+        }
+
+        reply({ ok: true });
+        sendLobby(result.room, socket.id);
+    });
+
+    // Solo el anfitrión puede iniciar la partida (y solo con rival).
+    socket.on("room:start", (payload, ack) => {
+
+        const reply = typeof ack === "function" ? ack : () => {};
+        const result = rooms.start(socket.id);
+
+        if (!result.ok) {
+            reply({ ok: false, error: result.error });
+            return;
+        }
+
+        reply({ ok: true });
         startGame(result.room);
     });
 

@@ -1,4 +1,22 @@
--Hacer que la partida funcione en ambas direcciones de los jugadores (Local y Online).
--Funcionamiento de habilidades.
+Muy bien, ahora volvamos un momento al tema de las habilidades, añadí unas nuevas y me gustaría que me ayudaras a implementarlas:
+Al estar en el tablero, aumenta +1 los efectos de [Veneno] de los aliados.    66
+Al debilitarse, reduce -1 [Ataque] al oponente que lo debilitó.    69
+Aumenta [Salud] equivalente al 50% del [Daño] infligido.    70
+Al colocarse en el tablero, intercambia las posiciones entre la [Zona de Producción] y [Campo de Batalla] del oponente.    71
+Al estar en [Campo de Batalla], aumenta +3 [Ataque] y +2 [Salud] a los aliados [Aéreos], excepto [Quetzalcoatlus].    72
+Al debilitarse, aplica 2 [Veneno] al oponente que lo debilitó.    73
+Produce 1 recurso aleatorio.    74
+Al comienzo del turno y estar en el [Campo de Batalla], revela una carta aleatoria de la mano del oponente.    75
+Al colocarse en el tablero, aplica [Congelación] a las cartas enemigas de su carril.    77
+Aplica 2 [Quemadura] al objetivo, si es [Aéreo] también lo [Aturde].    78
+Aplica 2 [Quemadura] y 3 [Veneno] al objetivo.    79
+Antes de atacar si es ronda impar [Aturde] a un objetivo aleatorio en el [Campo de Batalla].    80
 
-La habilidad 33 y 37: [{ template: "growthPerRound", params: { stat: "attack", zone: "battlefield", amount: 2 } }], no se ve visualmente el aumento en la animación, me gustaría que se representara el aumento en la animación y en la carta en el caso del 37, y en el caso del 33 también ver como al final del combate se va el aumento.
+Notas:
+-66: Hace que, si por ejemplo un aliado aplica 3 veneno, a este se le suma 1, dando 4. Y así en cualquier caso donde un aliado suyo aplique veneno.
+-69: Esta habilidad nunca puede hacer que el daño de una criatura sea menor a 1.
+-71: Esto intercambia las posiciones de todas las cartas del tablero del rival de la Zona de Producción y Campo de Batalla (Similar a como funcionan las habilidades 60, 61 y 62).
+-74: Adicional a su producción habitual, también produce un recurso aleatorio de entre las 8 opciones, cada ronda puede producir algo diferente, pero tampoco hay impedimento de que vuelva a producir lo mismo que la ronda pasada dependiendo de la suerte.
+-75: Se selecciona una carta aleatoria de la Mano del oponente y se le muestra al jugador dueño de la carta con la habilidad al inicio de su turno tras robar cartas (Se le muestra en grande como si se le hubiese dado clic derecho, y tras dar clic se quita y el jugador puede seguir con su turno). Esta habilidad solo funciona una vez por turno sin importar la cantidad de cartas en el tablero con esta habilidad.
+-77: Aplica congelación en su propio carril (Definiendo carril de la misma forma que "laneSwap" lo hace).
+-80: En ronda impar antes del combate aturde a una carta enemiga en el Campo de Batalla de manera aleatoria, si no hay cartas enemigas en esta zona entonces esta habilidad no hace nada en ese caso.

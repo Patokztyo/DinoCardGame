@@ -1,5 +1,5 @@
 import { addResource, spendResources } from "./resources";
-import { applyStatus } from "./statusEffects";
+import { applyStatus, canAct } from "./statusEffects";
 import { random } from "./random.js";
 
 // EVENTO: aplica un estado alterado.
@@ -46,6 +46,11 @@ function statusTemplate(trigger) {
 
             if (params.bonus && conditionMet(params.bonus.condition, conditionCtx)) {
                 amount *= params.bonus.multiplier;
+            }
+
+            // ID 66: las aliadas de esta criatura aplican +X Veneno (plano, tras el multiplicador).
+            if (params.status === "poison") {
+                amount += alliedPoisonBonus(ctx.owner, creature);
             }
 
             const targetOwner = gameState?.players.find(player =>
@@ -247,6 +252,7 @@ const CONDITIONS = {
     willBeHit:  ({ creature, engaged }) => engaged?.willBeHit.has(creature) ?? false,
     willFight:  ({ creature, engaged }) =>
         Boolean(engaged && (engaged.willAttack.has(creature) || engaged.willBeHit.has(creature))),
+    oddRound: ({ gameState }) => ((gameState?.roundNumber ?? 0) % 2) === 0,   // "Ronda N" impar
     evenRound: ({ gameState }) => ((gameState?.roundNumber ?? 0) % 2) === 1,   // "Ronda N" par
 };
 
@@ -479,6 +485,15 @@ function allyAuraTemplate() {
                 }
 
             } else if (!params.targets.includes(target.name)) {
+                return null;
+            }
+
+            // Filtros opcionales: tipo de criatura y nombres excluidos (ID 72).
+            if (params.targetType && target.type !== params.targetType) {
+                return null;
+            }
+
+            if (params.excludeNames?.includes(target.name)) {
                 return null;
             }
 
@@ -937,6 +952,279 @@ function laneSwapTemplate() {
     };
 }
 
+// ===== BLOQUE NUEVO: pegar en abilities.js (junto a las demás plantillas) =====
+
+// Dueño de una criatura (o null si ya no está en el tablero).
+function findOwner(gameState, creature) {
+    return gameState?.players.find(player =>
+        player.battlefield.includes(creature) || player.productionZone.includes(creature)
+    ) ?? null;
+}
+
+// Cuánto Veneno extra aplican las aliadas de "owner" gracias a ID 66.
+// La portadora de la propia habilidad no se beneficia (solo "las aliadas").
+function alliedPoisonBonus(owner, source) {
+
+    if (!owner) {
+        return 0;
+    }
+
+    return [...owner.battlefield, ...owner.productionZone]
+        .filter(card => card && card !== source && Number(card.health) > 0)
+        .reduce((sum, card) => sum + sumPassiveHook(card, "modifyAlliedPoison", { owner }), 0);
+}
+
+// PASIVA (ID 66): mientras esté en el tablero, el Veneno que aplican sus aliadas sube.
+// params: { amount }
+function poisonBoostTemplate() {
+    return {
+        trigger: null,
+        modifyAlliedPoison: (ctx, params) => params.amount
+    };
+}
+
+// EVENTO (ID 69): al ser derrotada, reduce el Ataque de quien la derrotó (permanente).
+// Nunca lo deja por debajo de "min" (1 por defecto).
+// params: { amount, min? }
+function attackDebuffOnKilledByTemplate() {
+    return {
+        trigger: "onKilledBy",
+
+        run({ gameState, creature, attacker }, params) {
+
+            const attackerOwner = findOwner(gameState, attacker);
+
+            // Quien la derrotó ya no está en el tablero: nada que reducir.
+            if (!attackerOwner) {
+                return null;
+            }
+
+            const min = params.min ?? 1;
+
+            const effective = Math.max(0,
+                Number(attacker.attack)
+                + getAttackBonus(attacker, { owner: attackerOwner })
+                + getTemporaryAttack(attacker)
+            );
+
+            const reduction = Math.min(params.amount, effective - min);
+
+            if (!(reduction > 0)) {
+                return null;
+            }
+
+            attacker.attack = Number(attacker.attack) - reduction;
+            getBonuses(attacker).permanent.attack -= reduction;
+
+            return {
+                type: "stats",
+                trigger: "onKilledBy",
+                playerId: attackerOwner.id,
+                creature: attacker,
+                source: creature,
+                changes: { attack: -reduction }
+            };
+        }
+    };
+}
+
+// EVENTO (ID 70): al golpear, gana Salud equivalente a un % del daño infligido.
+// params: { percent }
+function healthFromDamageTemplate() {
+    return {
+        trigger: "onHit",
+
+        run({ owner, creature, damage }, params) {
+
+            if (Number(creature.health) <= 0) {
+                return null;
+            }
+
+            const amount = Math.floor((Number(damage) || 0) * params.percent / 100);
+
+            if (!(amount > 0)) {
+                return null;
+            }
+
+            const changes = boostCreature(creature, { health: amount });
+
+            return {
+                type: "stats",
+                trigger: "onHit",
+                playerId: owner.id,
+                creature,
+                changes
+            };
+        }
+    };
+}
+
+// EVENTO (ID 71): al colocarse, el rival intercambia Producción y Campo de Batalla.
+// Carril por carril; mueve también a las cartas que no tienen pareja.
+// params: { requirePair? }  true = solo carriles donde hay carta en las dos zonas.
+function swapEnemyZonesTemplate() {
+    return {
+        trigger: "onEnterBoard",
+
+        run({ gameState, owner, creature }, params) {
+
+            const enemy = gameState?.players.find(player => player !== owner);
+
+            if (!enemy) {
+                return null;
+            }
+
+            const swaps = [];
+
+            for (let lane = 0; lane < 3; lane++) {
+
+                const front = enemy.battlefield[lane] ?? null;
+                const back = enemy.productionZone[lane] ?? null;
+
+                if (!front && !back) {
+                    continue;
+                }
+
+                if (params.requirePair && !(front && back)) {
+                    continue;
+                }
+
+                enemy.battlefield[lane] = back;
+                enemy.productionZone[lane] = front;
+
+                if (back) {
+                    back.boardZone = "battlefield";
+                    back.roundsInZone = 0;
+                }
+
+                if (front) {
+                    front.boardZone = "productionZone";
+                    front.roundsInZone = 0;
+                }
+
+                swaps.push({ playerId: enemy.id, lane, nowInBattlefield: back, nowInProduction: front });
+            }
+
+            if (swaps.length === 0) {
+                return null;
+            }
+
+            // Cambiaron de zona: las auras del rival se recalculan.
+            return [
+                { type: "swap", trigger: "onEnterBoard", playerId: owner.id, creature, swaps },
+                ...refreshAuras(enemy, creature)
+            ];
+        }
+    };
+}
+
+// EVENTO (ID 74): además de su producción, genera 1 recurso aleatorio de los 8.
+// params: { amount? }
+function randomProductionTemplate() {
+    return {
+        trigger: "onProduction",
+
+        run({ owner, creature }, params) {
+
+            const resource = BASIC_RESOURCES[Math.floor(random() * BASIC_RESOURCES.length)];
+
+            const gains = grantResources(owner, [{ resource, amount: params.amount ?? 1 }]);
+
+            if (gains.length === 0) {
+                return null;
+            }
+
+            return { type: "production", trigger: "onProduction", playerId: owner.id, creature, gains };
+        }
+    };
+}
+
+// MARCA (ID 75): no hace nada por sí sola. setupGame.js (pickTurnReveal) busca
+// criaturas con esta plantilla al comenzar el turno.
+function revealOpponentCardTemplate() {
+    return { trigger: null };
+}
+
+// EVENTO (ID 77): al colocarse, aplica un estado a las cartas enemigas de su carril
+// (el mismo emparejamiento que laneSwap: 0 con 2, 1 con 1, 2 con 0).
+// params: { status, amount? }
+function statusOnEnterLaneTemplate() {
+    return {
+        trigger: "onEnterBoard",
+
+        run({ gameState, owner, creature }, params) {
+
+            const lane = laneOf(owner, creature);
+            const enemy = gameState?.players.find(player => player !== owner);
+
+            if (lane === -1 || !enemy) {
+                return null;
+            }
+
+            const events = [enemy.battlefield[2 - lane], enemy.productionZone[2 - lane]]
+                .filter(Boolean)
+                .map(target => applyStatus(target, params.status, params.amount ?? 1, {
+                    owner: enemy,
+                    source: creature,
+                    immune: teamImmuneTo(enemy, params.status)
+                }))
+                .filter(Boolean)
+                .map(event => ({ ...event, trigger: "onEnterBoard" }));
+
+            return events.length > 0 ? events : null;
+        }
+    };
+}
+
+// EVENTO (ID 80): antes de atacar, aturde a una criatura enemiga al azar del Campo de Batalla.
+// params: { status?, zone?, condition? }
+function randomEnemyStatusBeforeAttackTemplate() {
+    return {
+        trigger: "onBeforeAttack",
+
+        run(ctx, params) {
+
+            const { gameState, owner, creature } = ctx;
+
+            // Aturdida o congelada no ataca, así que tampoco usa la habilidad.
+            if (Number(creature.health) <= 0 || !canAct(creature)) {
+                return null;
+            }
+
+            if (params.zone && creature.boardZone !== params.zone) {
+                return null;
+            }
+
+            if (!conditionMet(params.condition, ctx)) {
+                return null;
+            }
+
+            const enemy = gameState?.players.find(player => player !== owner);
+
+            const candidates = (enemy?.battlefield ?? []).filter(card =>
+                card && Number(card.health) > 0
+            );
+
+            if (candidates.length === 0) {
+                return null;
+            }
+
+            const target = candidates[Math.floor(random() * candidates.length)];
+            const status = params.status ?? "stun";
+
+            // Fuera de "duringCombat": dura solo este combate (aún no ha atacado).
+            const event = applyStatus(target, status, 1, {
+                owner: enemy,
+                source: creature,
+                duringCombat: false,
+                immune: teamImmuneTo(enemy, status)
+            });
+
+            return event ? { ...event, trigger: "onBeforeAttack" } : null;
+        }
+    };
+}
+
 const TEMPLATES = {
     productionOnKill:   productionTemplate("onKill"),
     productionOnHit:    productionTemplate("onHit"),
@@ -970,6 +1258,14 @@ const TEMPLATES = {
     statusOnHitBy:  statusTemplate("onHitBy"),
     statusImmunity: statusImmunityTemplate(),
     statusOnKilledBy: statusTemplate("onKilledBy"),
+    poisonBoost:            poisonBoostTemplate(),
+    attackDebuffOnKilledBy: attackDebuffOnKilledByTemplate(),
+    healthFromDamage:       healthFromDamageTemplate(),
+    swapEnemyZones:         swapEnemyZonesTemplate(),
+    randomProduction:       randomProductionTemplate(),
+    revealOpponentCard:     revealOpponentCardTemplate(),
+    statusOnEnterLane:      statusOnEnterLaneTemplate(),
+    stunRandomBeforeAttack: randomEnemyStatusBeforeAttackTemplate(),
 };
 
 // ---------------------------------------------------------
@@ -1024,7 +1320,7 @@ const CREATURE_ABILITIES = {
   51: [{ template: "statusOnHit", params: { status: "burn", amount: 3 } }],
   52: [{ template: "productionOnHit", params: { resource: "meat",  amount: 3, secondResource: "hide", secondAmount: 2 } }],
   53: [{ template: "productionOnEnterBoard", params: { resource: "metal", amount: 1 } }],
-  54: [{ template: "boostOnDeath", params: { targets: "allies", targetZone: "any", targetType: "Aéreo", stats: { health: 3 } } }],
+  54: [{ template: "boostOnDeath", params: { targets: "allies", targetZone: "any", targetType: "Aéreo", stats: { health: 2 } } }],
   55: [{ template: "boostOnEnterBoard", params: { targets: "allies", targetZone: "any", targetType: "Aéreo", stats: { attack: 2 } } }],
   56: [{ template: "damageDealt",  params: { percent: 250, condition: "isAquatic" } }],
   57: [{ template: "statusOnHit", params: { status: "poison", amount: 3, bonus: { condition: "isTerrestrial", multiplier: 2 } } }],
@@ -1036,7 +1332,26 @@ const CREATURE_ABILITIES = {
   63: [{ template: "damageDealt",  params: { percent: 100, condition: "isDesert" } }],
   64: [{ template: "boostBeforeAttack", params: { condition: ["evenRound", "willAttack"], targets: "self", temporary: true, stats: { attack: 3, health: 2 } } }],
   65: [{ template: "statusOnHitBy", params: { status: "poison", amount: 3 } }],
+  66: [{ template: "poisonBoost", params: { amount: 1 } }],
   67: [{ template: "statusImmunity", params: { zone: "battlefield", statuses: ["burn", "freeze"] } }],
+  69: [{ template: "attackDebuffOnKilledBy", params: { amount: 1, min: 1 } }],
+  70: [{ template: "healthFromDamage", params: { percent: 50 } }],
+  71: [{ template: "swapEnemyZones", params: {} }],
+  72: [{ template: "allyAura", params: { zone: "battlefield", targets: "allies", targetType: "Aéreo", excludeNames: ["Quetzalcoatlus"], attack: 3, health: 2 } }],
+  73: [{ template: "statusOnKilledBy", params: { status: "poison", amount: 2 } }],
+  74: [{ template: "randomProduction", params: { amount: 1 } }],
+  75: [{ template: "revealOpponentCard", params: {} }],
+  76: [{ template: "damageDealt",  params: { percent: 100, condition: "isTerrestrial" } }],
+  77: [{ template: "statusOnEnterLane", params: { status: "freeze" } }],
+  78: [
+        { template: "statusOnHit", params: { status: "burn", amount: 2 } },
+        { template: "statusOnHit", params: { status: "stun", condition: "isAerial" } }
+  ],
+  79: [
+        { template: "statusOnHit", params: { status: "burn", amount: 2 } },
+        { template: "statusOnHit", params: { status: "poison", amount: 3 } }
+  ],
+  80: [{ template: "stunRandomBeforeAttack", params: { zone: "battlefield", condition: "oddRound" } }],
 
   //Ejemplos de Status
   //  99: [{ template: "statusOnHit", params: { status: "burn", amount: 3 } }],   // "Aplica 3 Quemadura al objetivo"

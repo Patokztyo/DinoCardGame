@@ -162,6 +162,28 @@ function getSpeciesCount(amount, limit, available) {
     return 1;
 }
 
+export function searchForDeck (creatures, deckNames) {
+    const deck = [];
+
+    for(const creatureName of deckNames) {
+        for(const creature of creatures) {
+            if(creatureName === creature.name) {
+                const cardsPerSpecies = rarityDistribution[creature.rarity] / raritySpeciesLimit[creature.rarity];
+                for(let i = 0; i < cardsPerSpecies; i++) {
+                    deck.push({
+                        ...creature,
+                        production: [...creature.production]
+                    });
+                }
+            }
+        }
+    }
+
+    shuffle(deck);
+
+    return deck;
+}
+
 // Barajar un arreglo.
 export function shuffle(array) {
 
