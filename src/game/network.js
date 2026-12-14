@@ -3,7 +3,9 @@ import { io } from "socket.io-client";
 // Dirección del servidor.
 //  - En local: el mismo equipo (o el de tu red) en el puerto 3000.
 //  - En producción: se define al compilar con VITE_SERVER_URL.
+// Para pruebas: ?server=https://xxxx.trycloudflare.com en la dirección de la página.
 const SERVER_URL =
+    new URLSearchParams(window.location.search).get("server") ??
     import.meta.env.VITE_SERVER_URL ??
     `http://${window.location.hostname}:3000`;
 

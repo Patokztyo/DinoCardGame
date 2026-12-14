@@ -1,6 +1,11 @@
 import Phaser from "phaser";
 import { RESOURCE_LIMITS, hasEnoughResources } from "../resources.js";
-import { gameStart, craftPlayerItem, endPlayerTurn, startTaming, continueTaming, placeTamedCreature, placeFirstCreature, calculatePlayerDamage, getCreatureProduction, effectiveAttack, effectiveHealth, checkSacrificeAlly, sacrificeAlly } from "../setupGame.js";
+import {
+    gameStart, craftPlayerItem, endPlayerTurn, startTaming, continueTaming,
+    placeTamedCreature, placeFirstCreature, calculatePlayerDamage, getCreatureProduction,
+    effectiveAttack, effectiveHealth, checkSacrificeAlly, sacrificeAlly,
+    checkActiveAbility, activeTemplateOf
+} from "../setupGame.js";
 import { hasAbilityTemplate } from "../abilities.js";
 import { getDietFoodText, getFeedingCost, getToolAmmo } from "../taming.js";
 import { applyAction, stateChecksum, stateSummary, locateCreature } from "../actions.js";
@@ -359,6 +364,11 @@ export class GameScene extends Phaser.Scene {
 
         if (action.type === "sacrifice") {
             this.runSacrifice(action, message);
+            return;
+        }
+
+        if (action.type === "activate") {
+            this.runActiveAbility(action, message);
             return;
         }
 
@@ -4062,6 +4072,9 @@ export class GameScene extends Phaser.Scene {
             }
         }
 
+        // Daño sobrante que traspasa a la carta de detrás o al jugador.
+        await this.playOverflowAnimation(result, snapshot, healthShown, graveyardCount);
+
         if (!this.skipCombat) {
             await this.wait(300);
         }
@@ -4278,6 +4291,108 @@ export class GameScene extends Phaser.Scene {
 
         await this.tweenAsync({ targets: back, alpha: 0, duration: 200 });
         back.destroy();
+    }
+
+    // Daño sobrante: una línea roja desde la carta caída hasta su nuevo objetivo.
+    async playOverflowAnimation(result, snapshot, healthShown, graveyardCount) {
+
+        const overflows = result.overflows ?? [];
+        const defeated = result.defeatedCreatures ?? [];
+        const events = result.abilityEvents ?? [];
+
+        for (const overflow of overflows) {
+
+            const from = snapshot.base.get(overflow.from);
+
+            if (!from) {
+                continue;
+            }
+
+            const isPlayer = overflow.targetType === "player";
+
+            const to = this.getCombatPosition(
+                isPlayer ? { player: overflow.target } : { creature: overflow.target },
+                snapshot
+            );
+
+            this.showFloatingMessage("¡Daño sobrante!", "#ff9955");
+            this.flashCombatLine(from, to, 0xff5555);
+            await this.wait(250);
+
+            this.spawnImpactSpark(to.x, to.y);
+            this.showFloatingDamage(to.x, to.y - 30, overflow.damage);
+
+            if (isPlayer) {
+
+                const hud = overflow.target === this.player1
+                    ? this.player1HealthText
+                    : this.player2HealthText;
+
+                const shown = Math.max(
+                    0,
+                    (healthShown.get(overflow.target) ?? overflow.target.health) - overflow.damage
+                );
+
+                healthShown.set(overflow.target, shown);
+                hud.setText(shown);
+
+                this.flashRed(to.x, to.y, 70, 40);
+                await this.shakeObject(hud);
+
+            } else {
+
+                const card = snapshot.cards.get(overflow.target);
+
+                if (card) {
+                    this.flashRed(card.x, card.y, 62, 86);
+                    this.bumpCardStat(snapshot, overflow.target, "health", -overflow.damage);
+                    await this.shakeObject(card);
+                }
+            }
+
+            // Si el sobrante la derrotó, cae como cualquier otra carta.
+            const defeat = defeated.find(d =>
+                d.cause === "overkill" && d.creature === overflow.target
+            );
+
+            if (defeat) {
+
+                for (const ability of events) {
+                    if (ability.trigger === "onDeath" && ability.creature === defeat.creature) {
+                        this.showAbilityGains(ability, snapshot);
+                    }
+                }
+
+                await this.playDefeat(defeat, snapshot, graveyardCount);
+
+                this.showDeathBoosts(events, [defeat.creature], snapshot);
+
+                for (const event of events) {
+                    if (event.type === "stats" && event.trigger === "aura" && event.cause === defeat.creature) {
+                        this.showStatsEvent(event, snapshot);
+                    }
+                }
+
+                // Lo que provoca ese sobrante en el vencedor original (ID 17, 69, 73...).
+                for (const ability of events) {
+
+                    if (ability.trigger === "onKill" && ability.victim === defeat.creature) {
+                        this.showAbilityEvent(ability, snapshot);
+                    }
+
+                    if (ability.trigger === "onKilledBy" && ability.source === defeat.creature) {
+
+                        if (ability.type === "status") {
+                            this.showStatusEvent(ability, snapshot);
+                        } else if (ability.type === "stats") {
+                            this.showStatsEvent(ability, snapshot);
+                        }
+                    }
+                }
+            }
+
+            await this.wait(300);
+        }
     }
 
     // --- Efectos pequeños ---
@@ -4752,7 +4867,7 @@ export class GameScene extends Phaser.Scene {
     // Un jugador pierde 1 de vida por haber perdido muchas más cartas que el rival.
     async playCardLossPenalty(penalties) {
 
-        await this.showBanner("SUPERIORIDAD ESTRATÉGICA");
+        await this.showBanner("BAJAS ACUMULADAS");
 
         for (const penalty of penalties) {
 
@@ -4763,7 +4878,9 @@ export class GameScene extends Phaser.Scene {
                 : this.player2HealthText;
 
             this.showFloatingMessage(
-                `${this.getPlayerName(player)} perdió ${penalty.lost} cartas y pierde ${penalty.damage} de vida`,
+                penalty.reason === "total"
+                    ? `${this.getPlayerName(player)} lleva ${penalty.total} cartas perdidas y pierde ${penalty.damage} de vida`
+                    : `${this.getPlayerName(player)} perdió ${penalty.lost} cartas en la ronda y pierde ${penalty.damage} de vida`,
                 "#ff7777"
             );
 
@@ -5044,7 +5161,13 @@ export class GameScene extends Phaser.Scene {
         for (const key of ["battlefieldVisual", "productionZoneVisual"]) {
             for (const card of this.player1[key]?.list ?? []) {
 
-                if (!card.creatureRef || checkSacrificeAlly(this.gameState, card.creatureRef) !== null) {
+                if (
+                    !card.creatureRef ||
+                    (
+                        checkSacrificeAlly(this.gameState, card.creatureRef) !== null &&
+                        checkActiveAbility(this.gameState, card.creatureRef) !== null
+                    )
+                ) {
                     continue;
                 }
 
@@ -5091,6 +5214,25 @@ export class GameScene extends Phaser.Scene {
             }
 
             this.confirmSacrifice(this.sacrificeMode.carrier, creature);
+            return;
+        }
+
+        // Habilidades activas sin objetivo (ID 4 y 68).
+        if (isOwn && activeTemplateOf(creature)) {
+
+            const blocked = checkActiveAbility(this.gameState, creature);
+
+            if (blocked) {
+                this.showFloatingMessage(blocked, "#ff7777");
+                return;
+            }
+
+            if (activeTemplateOf(creature) === "redrawHand") {
+                this.confirmActiveAbility(creature);
+            } else {
+                this.performActiveAbility(creature);
+            }
+
             return;
         }
 
@@ -5285,6 +5427,137 @@ export class GameScene extends Phaser.Scene {
         }
     }
 
+    // Confirmación de la 68: cambia toda tu mano.
+    confirmActiveAbility(carrier) {
+
+        const popup = this.add.container(800, 450).setDepth(1200);
+
+        const overlay = this.add.rectangle(0, 0, 1600, 900, 0x000000, 0.55).setInteractive();
+
+        const box = this.add.rectangle(0, 0, 440, 170, 0x171923, 0.98)
+            .setStrokeStyle(2, 0x78839c)
+            .setInteractive();
+
+        const text = this.add.text(
+            0, -35,
+            `¿Regresar tu mano al Mazo, barajar y robar cartas nuevas?\nSe activará la habilidad de ${carrier.name}.\nSolo una vez por turno.`,
+            {
+                fontSize: "15px",
+                color: "#ffffff",
+                align: "center",
+                wordWrap: { width: 400 }
+            }
+        ).setOrigin(0.5);
+
+        popup.add([overlay, box, text]);
+
+        const addButton = (x, label, color, action) => {
+
+            const background = this.add.rectangle(x, 50, 150, 40, 0x343b4c)
+                .setStrokeStyle(2, color)
+                .setInteractive({ useHandCursor: true });
+
+            const caption = this.add.text(x, 50, label, {
+                fontSize: "15px",
+                color: "#ffffff",
+                fontStyle: "bold"
+            }).setOrigin(0.5);
+
+            background.on("pointerdown", action);
+            popup.add([background, caption]);
+        };
+
+        addButton(-85, "CONFIRMAR", 0x7CFC90, () => {
+            popup.destroy();
+            this.performActiveAbility(carrier);
+        });
+
+        addButton(85, "CANCELAR", 0xff7777, () => popup.destroy());
+    }
+
+    performActiveAbility(carrier) {
+
+        this.runActiveAbility({
+            type: "activate",
+            carrier: locateCreature(this.player1, carrier)
+        });
+    }
+
+    // ID 4 y 68. remote = null: la uso yo. remote = mensaje: la usó el rival.
+    async runActiveAbility(action, remote = null) {
+
+        // Quien juega ahora (yo o el rival).
+        const owner = this.gameState.currentPlayer;
+
+        // Estado visual ANTES de cambiar la lógica (mismo patrón que el combate).
+        const snapshot = this.captureCombatSnapshot();
+        const result = this.act(action, remote ? { remote: true, message: remote } : {});
+
+        if (!result.success) {
+            this.showFloatingMessage(result.message, "#ff7777");
+            return;
+        }
+
+        if (this.activeMarkers?.active) {
+            this.activeMarkers.destroy();
+        }
+
+        this.beginAnimationLayer();
+
+        try {
+
+            for (const event of (result.abilityEvents ?? [])) {
+                if (event.type === "stats" && event.trigger === "onActivate") {
+                    this.showStatsEvent(event, snapshot);
+                }
+            }
+
+            await this.wait(900);
+
+        } catch (error) {
+            console.error("Error en la animación:", error);
+        } finally {
+            this.combatAnimating = false;
+            this.buildBoard();
+            this.processRemoteQueue();
+        }
+
+        // Lo que solo ve quien usó la habilidad (en online, el rival no ve nada).
+        if (owner !== this.player1) {
+            return;
+        }
+
+        if (result.template === "redrawHand") {
+            await this.playDrawAnimation();   // las 5 cartas nuevas
+        } else {
+            this.showDeckPeek(result);
+        }
+    }
+
+    // ID 4: la siguiente carta del Mazo, en grande (se cierra con un clic).
+    showDeckPeek(result) {
+
+        if (!result.peeked) {
+            return;
+        }
+
+        this.showCardPreview(result.peeked, "creature");
+
+        this.cardPreview?.add(
+            this.add.text(
+                800, 36,
+                `Siguiente carta de tu Mazo (${result.carrier.name})`,
+                {
+                    fontSize: "20px",
+                    color: "#facc15",
+                    fontStyle: "bold",
+                    stroke: "#000000",
+                    strokeThickness: 3
+                }
+            ).setOrigin(0.5)
+        );
+    }
+
     showVictoryScreen(winner) {
         this.handContainer?.setVisible(false);
 
@@ -5312,16 +5585,29 @@ export class GameScene extends Phaser.Scene {
             }
         ).setOrigin(0.5);
 
-        const subtitle = this.add.text(
-            800, 430,
-            isDraw
+        const reason = this.gameState.gameOverReason;
+        const loser = winner
+            ? this.getPlayerName(winner === this.player1 ? this.player2 : this.player1)
+            : null;
+
+        let subtitleText;
+
+        if (reason === "tiebreak") {
+            subtitleText = isDraw
+                ? "Ambos se quedaron sin cartas y empatan en salud."
+                : "Ambos se quedaron sin cartas: gana quien tiene más salud.";
+        } else if (reason === "noCards") {
+            subtitleText = `${loser} se quedó sin cartas.`;
+        } else {
+            subtitleText = isDraw
                 ? "Ambos jugadores se quedaron sin salud."
-                : `${this.getPlayerName(winner === this.player1 ? this.player2 : this.player1)} se quedó sin salud.`,
-            {
-                fontSize: "18px",
-                color: "#cbd5e1"
-            }
-        ).setOrigin(0.5);
+                : `${loser} se quedó sin salud.`;
+        }
+
+        const subtitle = this.add.text(800, 430, subtitleText, {
+            fontSize: "18px",
+            color: "#cbd5e1"
+        }).setOrigin(0.5);
 
         screen.add([overlay, title, subtitle]);
 

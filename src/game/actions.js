@@ -7,7 +7,7 @@
 
 import {
     startTaming, continueTaming, placeTamedCreature, placeFirstCreature,
-    craftPlayerItem, sacrificeAlly, endPlayerTurn
+    craftPlayerItem, sacrificeAlly, endPlayerTurn, useActiveAbility
 } from "./setupGame.js";
 
 // Dónde está una criatura del tablero: { zone, slot } (o null).
@@ -62,6 +62,12 @@ export function applyAction(gameState, action) {
             const carrier = player[action.carrier?.zone]?.[action.carrier?.slot];
             const target = player[action.target?.zone]?.[action.target?.slot];
             result = sacrificeAlly(gameState, carrier, target);
+            break;
+        }
+
+        case "activate": {
+            const carrier = player[action.carrier?.zone]?.[action.carrier?.slot];
+            result = useActiveAbility(gameState, carrier);
             break;
         }
 

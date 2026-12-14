@@ -17,6 +17,7 @@ const VALIDATORS = {
     craft: a => typeof a.itemName === "string" && a.itemName.length > 0 && a.itemName.length <= 60 &&
         (a.slotIndex == null || isIndex(a.slotIndex, 3)),
     sacrifice: a => isPlace(a.carrier) && isPlace(a.target),
+    activate: a => isPlace(a.carrier),
     endTurn: () => true
 };
 

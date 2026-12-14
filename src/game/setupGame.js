@@ -11,7 +11,7 @@ import {
     triggerAbilities, getAttackBonus, getHealthBonus, getProductionBonus,
     getDamageDealtPercent, getDamageTakenPercent, getAllyFlatReduction,
     refreshAuras, getTemporaryAttack, expireTemporaryBonuses, getReflectDamage,
-    ignoresBattlefield, hasAbilityTemplate
+    ignoresBattlefield, hasAbilityTemplate, blocksOverkill, getAbilityParams
 } from "./abilities";
 import { isStunned, isFrozen, canAct, clearStatuses, advanceStatuses } from "./statusEffects";
 import { random, setSeed } from "./random.js";
@@ -101,6 +101,8 @@ export function startTurn(player, shouldDrawCard = true) {
 
     // La habilidad 12 se puede usar una vez por turno.
     player.sacrificeUsed = false;
+    // Las habilidades activas 4 y 68 también se usan una vez por turno.
+    player.activeUsed = {};
 
     // Cartas robadas en este turno (para animarlas en la interfaz).
     const drawn = [];
@@ -421,6 +423,98 @@ export function sacrificeAlly(gameState, carrier, target) {
         abilityEvents,
         message: `${target.name} fue enviado al Cementerio.`
     };
+}
+
+// Habilidades activas SIN objetivo: se usan con un clic en la criatura (ID 4 y 68).
+const ACTIVE_TEMPLATES = ["redrawHand", "peekDeck"];
+
+// Nombre de la plantilla activa (sin objetivo) de una criatura, o null.
+export function activeTemplateOf(creature) {
+    return ACTIVE_TEMPLATES.find(name => hasAbilityTemplate(creature, name)) ?? null;
+}
+
+// Motivo por el que no puede usarse ahora (null = sí puede).
+export function checkActiveAbility(gameState, creature) {
+
+    const player = gameState.currentPlayer;
+    const template = creature ? activeTemplateOf(creature) : null;
+
+    if (!template) {
+        return "Esta criatura no tiene una habilidad activa.";
+    }
+
+    if (!boardCreatures(player).includes(creature) || Number(creature.health) <= 0) {
+        return "Solo puedes usarla con una criatura de tu tablero.";
+    }
+
+    if (player.activeUsed?.[template]) {
+        return "Ya usaste esta habilidad este turno.";
+    }
+
+    if (template === "peekDeck" && player.deck.length === 0) {
+        return "Tu mazo está vacío.";
+    }
+
+    if (template === "redrawHand" && player.hand.length + player.deck.length === 0) {
+        return "No tienes cartas en la mano ni en el mazo.";
+    }
+
+    return null;
+}
+
+// Usa la habilidad activa de una criatura (ID 4: ver el Mazo / ID 68: renovar la mano).
+// La mejora de estadísticas solo la recibe la criatura que la activó.
+export function useActiveAbility(gameState, carrier) {
+
+    const player = gameState.currentPlayer;
+    const blocked = checkActiveAbility(gameState, carrier);
+
+    if (blocked) {
+        return { success: false, message: blocked };
+    }
+
+    const template = activeTemplateOf(carrier);
+
+    // Una vez por turno, por jugador y por habilidad (se reinicia en startTurn).
+    player.activeUsed ??= {};
+    player.activeUsed[template] = true;
+
+    const result = { success: true, template, carrier };
+
+    if (template === "redrawHand") {
+
+        const { count = 5 } = getAbilityParams(carrier, template);
+
+        // La mano vuelve al Mazo, se baraja (con random(): igual en online) y se roba.
+        player.deck.push(...player.hand.splice(0));
+        shuffle(player.deck);
+
+        const drawn = [];
+
+        for (let i = 0; i < count; i++) {
+
+            const card = drawCard(player);
+
+            if (card) {
+                drawn.push(card);
+            }
+        }
+
+        // La interfaz las anima como las cartas robadas al empezar el turno.
+        player.drawnThisTurn = drawn;
+
+        result.drawn = drawn;
+        result.message = `${carrier.name}: regresó tu mano al Mazo y robaste ${drawn.length} cartas.`;
+
+    } else {
+
+        result.peeked = player.deck[0];
+        result.message = `${carrier.name}: la siguiente carta de tu Mazo es ${result.peeked.name}.`;
+    }
+
+    result.abilityEvents = triggerAbilities(carrier, "onActivate", { owner: player });
+
+    return result;
 }
 
 // Buscar un objetivo dando prioridad al slot opuesto.
@@ -1084,6 +1178,117 @@ function getEngagements(plan) {
     return { willAttack, willBeHit };
 }
 
+// Daño sobrante mínimo para que traspase a la carta de detrás.
+const OVERKILL_THRESHOLD = 5;
+
+// Daño sobrante: cuando una criatura cae con OVERKILL_THRESHOLD o más puntos de daño de más,
+// el resto pasa a la carta de su mismo carril en la Zona de Producción (solo si cayó del
+// Campo de Batalla y esa carta sigue en pie). Si no hay carta, va directo al jugador.
+// Si la carta de detrás también cae con suficiente sobrante, el daño sigue hacia el jugador.
+// Devuelve la lista de traspasos para animarlos.
+function resolveOverkill(gameState, defeatedCreatures, abilityEvents) {
+
+    const overflows = [];
+    const queue = [...defeatedCreatures];   // crece si el daño sigue pasando
+
+    for (let i = 0; i < queue.length; i++) {
+
+        const defeat = queue[i];
+
+        if (!(defeat.overkill >= OVERKILL_THRESHOLD)) {
+            continue;
+        }
+
+        const owner = gameState.players.find(player => player.id === defeat.playerId);
+
+        // Habilidades que impiden que el sobrante traspase.
+        if (blocksOverkill(defeat.creature, { owner })) {
+            continue;
+        }
+
+        const back = defeat.zone === "battlefield"
+            ? owner.productionZone[defeat.slot]
+            : null;
+
+        // Directo al jugador.
+        if (!back || Number(back.health) <= 0) {
+
+            owner.health -= defeat.overkill;
+
+            overflows.push({
+                from: defeat.creature,
+                playerId: owner.id,
+                targetType: "player",
+                target: owner,
+                damage: defeat.overkill
+            });
+
+            continue;
+        }
+
+        // A la carta de detrás.
+        back.health = Number(back.health) - defeat.overkill;
+
+        overflows.push({
+            from: defeat.creature,
+            playerId: owner.id,
+            targetType: "creature",
+            target: back,
+            damage: defeat.overkill
+        });
+
+        if (back.health > 0) {
+            continue;
+        }
+
+        // ¿Evita caer?
+        const saved = triggerAbilities(back, "onWouldDie", { gameState, owner });
+
+        if (saved.length > 0) {
+            abilityEvents.push(...saved);
+            continue;
+        }
+
+        // Sobrante de ESTA carta, antes de que sendToGraveyard restaure su Salud.
+        const overkill = Math.max(0, -Number(back.health));
+
+        owner.productionZone[defeat.slot] = null;
+        abilityEvents.push(...sendToGraveyard(owner, back));
+
+        // El sobrante cuenta como derrota de quien dio el golpe final.
+        if (defeat.killer) {
+
+            abilityEvents.push(...triggerAbilities(defeat.killer, "onKill", {
+                gameState,
+                owner: defeat.killerOwner,
+                victim: back
+            }));
+
+            abilityEvents.push(...triggerAbilities(back, "onKilledBy", {
+                gameState,
+                owner,
+                attacker: defeat.killer
+            }));
+        }
+
+        const next = {
+            playerId: owner.id,
+            creature: back,
+            zone: "productionZone",
+            slot: defeat.slot,
+            cause: "overkill",
+            overkill,
+            killer: defeat.killer ?? null,
+            killerOwner: defeat.killerOwner ?? null
+        };
+
+        defeatedCreatures.push(next);
+        queue.push(next);
+    }
+
+    return overflows;
+}
+
 // Resolver los enfrentamientos del Campo de Batalla.
 export function resolveBattlefieldCombat(gameState) {
 
@@ -1237,6 +1442,9 @@ export function resolveBattlefieldCombat(gameState) {
                         continue;
                     }
 
+                    // Daño que sobró (antes de que sendToGraveyard restaure su Salud).
+                    const overkill = Math.max(0, -Number(creature.health));
+
                     // En el Campo de Batalla el espacio queda vacío,
                     // sin recorrer a las demás criaturas.
                     if (zone.name === "battlefield") {
@@ -1250,7 +1458,9 @@ export function resolveBattlefieldCombat(gameState) {
                     defeatedCreatures.push({
                         playerId: player.id,
                         creature,
-                        zone: zone.name
+                        zone: zone.name,
+                        slot: i,
+                        overkill
                     });
                 }
             }
@@ -1269,6 +1479,8 @@ export function resolveBattlefieldCombat(gameState) {
         );
 
         defeat.killer = hit?.source ?? null;
+
+        defeat.killerOwner = hit?.sourceOwner ?? null;
 
         if (!hit?.source) {
             continue;
@@ -1289,6 +1501,9 @@ export function resolveBattlefieldCombat(gameState) {
             attacker: hit.source
         }));
     }
+
+    // Daño sobrante de las criaturas derrotadas.
+    const overflows = resolveOverkill(gameState, defeatedCreatures, abilityEvents);
 
     // Las mejoras temporales terminan con el combate.
     for (const player of gameState.players) {
@@ -1328,7 +1543,7 @@ export function resolveBattlefieldCombat(gameState) {
         defeatedCreatures,
         abilityEvents,
         statusEvents: statusResult.statusEvents,
-        statusDefeated: statusResult.defeatedCreatures,
+        statusDefeated: statusResult.defeatedCreatures, overflows,
         playerDamage: Object.fromEntries(
             [...playerDamage].map(([player, damage]) => [
                 player.id,
@@ -1432,21 +1647,58 @@ export function endTurn(gameState, nextPlayerIndex = null) {
     return gameState;
 }
 
-// Comprobar si la partida terminó. Si ambos jugadores llegan a 0
-// en el mismo combate, la partida es un empate.
+// ¿Le queda alguna carta en mazo, mano, domesticación o tablero?
+function hasAnyCard(player) {
+    return player.deck.length > 0 ||
+        player.hand.length > 0 ||
+        player.tamingTargets.some(Boolean) ||
+        boardCreatures(player).length > 0;
+}
+
+// Comprobar si la partida terminó (se llama al final de cada ronda).
+// gameOverReason: "health" | "noCards" | "tiebreak"
 function checkGameOver(gameState) {
 
+    // 1. Salud: si ambos llegan a 0 en la misma ronda, es empate.
     const defeated = gameState.players.filter(player => player.health <= 0);
 
-    if (defeated.length === 0) {
+    if (defeated.length > 0) {
+
+        gameState.gameOver = true;
+        gameState.gameOverReason = "health";
+
+        gameState.winner = defeated.length === 1
+            ? gameState.players.find(player => player.health > 0)
+            : null; // Empate.
+
+        return true;
+    }
+
+    // 2. Cartas: quien se queda sin ninguna pierde.
+    const outOfCards = gameState.players.filter(player => !hasAnyCard(player));
+
+    if (outOfCards.length === 0) {
         return false;
     }
 
     gameState.gameOver = true;
 
-    gameState.winner = defeated.length === 1
-        ? gameState.players.find(player => player.health > 0)
-        : null; // Empate.
+    if (outOfCards.length === 1) {
+
+        gameState.gameOverReason = "noCards";
+        gameState.winner = gameState.players.find(player => player !== outOfCards[0]);
+
+        return true;
+    }
+
+    // Ambos sin cartas: desempate por salud.
+    gameState.gameOverReason = "tiebreak";
+
+    const [first, second] = gameState.players;
+
+    gameState.winner = first.health === second.health
+        ? null
+        : first.health > second.health ? first : second;
 
     return true;
 }
@@ -1672,10 +1924,12 @@ function resolveRoundEnd(gameState) {
     };
 }
 
-// Regla de desventaja: si un jugador pierde 3 o más cartas en la ronda
-// y el rival pierde como máximo 1, el primero pierde 1 de vida.
-const HEAVY_LOSS = 3;
-const LIGHT_LOSS = 1;
+// Regla de desventaja:
+//  - 3 o más cartas perdidas en una ronda: -2 de vida (a cada jugador por separado).
+//  - Cada 5 cartas en el Cementerio durante la partida: -1 de vida.
+const ROUND_LOSS_LIMIT = 3;
+const ROUND_LOSS_DAMAGE = 2;
+const TOTAL_LOSS_STEP = 5;
 
 function resolveCardLossPenalty(gameState, losses) {
 
@@ -1684,13 +1938,29 @@ function resolveCardLossPenalty(gameState, losses) {
     gameState.players.forEach((player, index) => {
 
         const lost = losses[index];
-        const rivalLost = losses[1 - index];
 
-        if (lost >= HEAVY_LOSS && rivalLost <= LIGHT_LOSS) {
+        if (lost >= ROUND_LOSS_LIMIT) {
 
-            player.health -= 1;
+            player.health -= ROUND_LOSS_DAMAGE;
 
-            penalties.push({ playerId: player.id, lost, rivalLost, damage: 1 });
+            penalties.push({ playerId: player.id, reason: "round", lost, damage: ROUND_LOSS_DAMAGE });
+        }
+
+        // Hitos de 5 cartas perdidas en toda la partida (no se cobran dos veces).
+        const milestones = Math.floor(player.graveyard.length / TOTAL_LOSS_STEP);
+        const fresh = milestones - (player.lossMilestones ?? 0);
+
+        if (fresh > 0) {
+
+            player.lossMilestones = milestones;
+            player.health -= fresh;
+
+            penalties.push({
+                playerId: player.id,
+                reason: "total",
+                total: player.graveyard.length,
+                damage: fresh
+            });
         }
     });
 

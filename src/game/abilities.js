@@ -103,6 +103,11 @@ export function teamImmuneTo(owner, status) {
     );
 }
 
+// PASIVA: el daño sobrante de esta criatura, al ser derrotada, no pasa a la carta de detrás.
+function blockOverkillTemplate() {
+    return { trigger: null, modifyBlockOverkill: () => 1 };
+}
+
 // Entrega una lista de recursos respetando los límites.
 // Devuelve solo lo que de verdad se añadió.
 function grantResources(owner, list) {
@@ -1266,6 +1271,9 @@ const TEMPLATES = {
     revealOpponentCard:     revealOpponentCardTemplate(),
     statusOnEnterLane:      statusOnEnterLaneTemplate(),
     stunRandomBeforeAttack: randomEnemyStatusBeforeAttackTemplate(),
+    blockOverkill: blockOverkillTemplate(),
+    redrawHand: sacrificeAllyTemplate(),
+    peekDeck:   sacrificeAllyTemplate(),
 };
 
 // ---------------------------------------------------------
@@ -1278,6 +1286,7 @@ const CREATURE_ABILITIES = {
   1: [{ template: "productionOnDeath", params: { resource: "hide", amount: 2, secondResource: "meat", secondAmount: 1 } }], // Ovis
   2: [{ template: "statusOnHit", params: { status: "poison", amount: 1 } }],
   3: [{ template: "periodicProduction", params: { resource: "metal", amount: 1, every: 2 } }],
+  4:  [{ template: "peekDeck",   params: { stats: { health: 1 } } }],
   5: [{ template: "healthPerRound", params: { zone: "any", amount: -1 } }],
   8: [{ template: "copyBoostOnEnter", params: { attack: 1, health: 1 } }],
   9: [{ template: "productionOnHit", params: { resource: "meat",  amount: 1, secondResource: "berry", secondAmount: 1 } }],
@@ -1334,6 +1343,7 @@ const CREATURE_ABILITIES = {
   65: [{ template: "statusOnHitBy", params: { status: "poison", amount: 3 } }],
   66: [{ template: "poisonBoost", params: { amount: 1 } }],
   67: [{ template: "statusImmunity", params: { zone: "battlefield", statuses: ["burn", "freeze"] } }],
+  68: [{ template: "redrawHand", params: { count: 5, stats: { attack: 2, health: 2 } } }],
   69: [{ template: "attackDebuffOnKilledBy", params: { amount: 1, min: 1 } }],
   70: [{ template: "healthFromDamage", params: { percent: 50 } }],
   71: [{ template: "swapEnemyZones", params: {} }],
@@ -1356,6 +1366,9 @@ const CREATURE_ABILITIES = {
   //Ejemplos de Status
   //  99: [{ template: "statusOnHit", params: { status: "burn", amount: 3 } }],   // "Aplica 3 Quemadura al objetivo"
   //  98: [{ template: "statusOnHit", params: { status: "stun" } }],
+
+  //Ejemplo de bloqueo de daño sobrante
+  //  99: [{ template: "blockOverkill", params: {} }],
 };
 
 // ---------------------------------------------------------
@@ -1528,3 +1541,11 @@ export const ignoresBattlefield = (creature, ctx) =>
 
 export const hasAbilityTemplate = (creature, name) =>
     (CREATURE_ABILITIES[creature.abilityID] ?? []).some(ability => ability.template === name);
+
+export const blocksOverkill = (creature, ctx) =>
+    sumPassiveHook(creature, "modifyBlockOverkill", ctx) > 0;
+
+// Params de una habilidad de la criatura (por ejemplo, cuántas cartas roba la 68).
+export const getAbilityParams = (creature, templateName) =>
+    (CREATURE_ABILITIES[creature.abilityID] ?? [])
+        .find(ability => ability.template === templateName)?.params ?? {};
