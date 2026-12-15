@@ -1264,7 +1264,7 @@ export class GameScene extends Phaser.Scene {
             } else if (creature.isAsleep) {
                 status = `DORMIDO\nNecesita ${getFeedingCost(creature)} de ${getDietFoodText(creature)}`;
             } else {
-                status = `DURMIENDO\nDormir ${progress}/${creature.torpor}`;
+                status = `DURMIENDO\nProgreso: ${progress}/${creature.torpor}`;
             }
 
             const label = this.add.text(
@@ -1435,7 +1435,7 @@ export class GameScene extends Phaser.Scene {
 
         // Solo el jugador activo puede fabricar.
         if (player !== this.gameState.currentPlayer) {
-            console.warn("No es el turno de este jugador.");
+            console.warn("No Disponible");
             return;
         }
 
@@ -1501,7 +1501,7 @@ export class GameScene extends Phaser.Scene {
 
             const loadingText = this.add.text(
                 0, 0,
-                "No hay objetos de fabricación disponibles.",
+                "No hay objetos de fabricación disponibles",
                 {
                     fontSize: "18px",
                     color: "#ffffff"
@@ -1628,9 +1628,9 @@ export class GameScene extends Phaser.Scene {
 
             // Panel y separador entre el cinturón y el Espacio de Domesticación.
             toolbeltLayer.add([
-                this.add.rectangle(230, 168, 340, 166, 0x171923, 0.6)
-                    .setStrokeStyle(1, 0x78839c),
-                this.add.rectangle(289, 170, 1, 140, 0x78839c, 0.6)
+                this.add.rectangle(230, 168, 340, 166, 0xB38456, 0.6)
+                    .setStrokeStyle(1, 0xC5AC96),
+                this.add.rectangle(289, 170, 1, 140, 0xC0A182, 0.6)
             ]);
 
             // Títulos.
@@ -1638,7 +1638,7 @@ export class GameScene extends Phaser.Scene {
                 this.add.text(
                     168, 108,
                     replacing
-                        ? `Elige qué herramienta reemplazar por ${replacing.name}`
+                        ? `Reemplazar por ${replacing.name}`
                         : "CINTURÓN DE HERRAMIENTAS",
                     {
                         fontSize: replacing ? "11px" : "11px",
@@ -1663,12 +1663,8 @@ export class GameScene extends Phaser.Scene {
 
                 if (!item) {
                     toolbeltLayer.add([
-                        this.add.rectangle(x, SLOT_Y, 62, 87, 0x343b4c, 0.35)
-                            .setStrokeStyle(1, 0x78839c, 0.5),
-                        this.add.text(x, SLOT_Y, "Vacío", {
-                            fontSize: "10px",
-                            color: "#78839c"
-                        }).setOrigin(0.5)
+                        this.add.rectangle(x, SLOT_Y, 62, 87, 0x404040, 0.35)
+                            .setStrokeStyle(1, 0xC5AC96, 0.5)
                     ]);
                     return;
                 }
@@ -3235,16 +3231,16 @@ export class GameScene extends Phaser.Scene {
             return;
         }
 
-        const x = 400;
+        const x = 1420;
         const y = 770;
 
         const background = this.add.rectangle(
-            x, y, 150, 56, 0x252a38
+            x, y, 220, 72, 0x252a38
         ).setStrokeStyle(2, 0x7CFC90);
 
         const title = this.add.text(
-            x, y,
-            "CARTA COMÚN GRATIS\nDISPONIBLE",
+            x, y - 10,
+            "CARTA COMÚN GRATIS DISPONIBLE",
             {
                 fontSize: "12px",
                 color: "#7CFC90",
@@ -3253,17 +3249,17 @@ export class GameScene extends Phaser.Scene {
             }
         ).setOrigin(0.5);
 
-        // const hint = this.add.text(
-        //     x, y + 18,
-        //     "Sin domesticar",
-        //     {
-        //         fontSize: "10px",
-        //         color: "#cbd5e1",
-        //         align: "center"
-        //     }
-        // ).setOrigin(0.5);
+        const hint = this.add.text(
+            x, y + 10,
+            "No reqquiere ser domesticada",
+            {
+                fontSize: "11px",
+                color: "#7CFC90",
+                align: "center"
+            }
+        ).setOrigin(0.5);
 
-        const reminder = this.add.container(0, 0, [background, title]);
+        const reminder = this.add.container(0, 0, [background, title, hint]);
         this.freeCardReminder = reminder;
 
         // Pulso suave para que llame la atención sin molestar.

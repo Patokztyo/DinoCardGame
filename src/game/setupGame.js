@@ -16,7 +16,6 @@ import {
 import { isStunned, isFrozen, canAct, clearStatuses, advanceStatuses } from "./statusEffects";
 import { random, setSeed } from "./random.js";
 
-// Orden de los recursos que producen las criaturas.
 const RESOURCE_ORDER = [
     "wood",
     "stone",
@@ -32,41 +31,40 @@ const BATTLEFIELD_SLOTS = 3;
 const PRODUCTION_ZONE_CAPACITY = 3;
 const TAMING_CAPACITY = 2;
 
-// Crear y preparar una nueva partida.
 export async function gameStart({ seed = null, firstPlayerIndex: forcedFirst = null, decks = [] } = {}) {
 
-    // Con la misma semilla, los dos jugadores obtienen la misma partida.
+    // Con la misma semilla, los dos jugadores obtienen la misma partida
     setSeed(seed ?? Math.floor(Math.random() * 2 ** 32));
 
-    // 1. Crear jugadores.
+    // 1. Crear jugadores
     const player1 = createPlayer(1);
     const player2 = createPlayer(2);
 
     const players = [player1, player2];
 
-    // 2. Cargar criaturas y objetos fabricables.
+    // 2. Cargar criaturas y objetos fabricables
     const creatures = await loadCreatures();
     const items = await loadCraftingData();
 
-    // 3. Generar los mazos (cada jugador usa el que eligió; por defecto, el procedural).
+    // 3. Generar los mazos (cada jugador usa el que eligió; por defecto, el procedural)
     players.forEach((player, index) => {
         player.deck = buildDeck(decks[index], creatures);
 
-        // Guardar una copia del mazo original.
+        // Guardar una copia del mazo original
         player.originalDeck = [...player.deck];
     });
 
-    // 4. Asignar herramientas iniciales.
+    // 4. Asignar herramientas iniciales
     for (const player of players) {
         setupInitialToolbelt(player, items);
     }
 
-    // 5. Robar la mano inicial (con al menos una criatura común).
+    // 5. Robar la mano inicial (con al menos una criatura común)
     for (const player of players) {
         drawOpeningHand(player);
     }
 
-    // 6. Jugador inicial (en online lo decide el servidor).
+    // 6. Jugador inicial (en online lo decide el servidor)
     const firstPlayerIndex = forcedFirst ?? Math.floor(random() * players.length);
 
     const gameState = {
@@ -74,10 +72,10 @@ export async function gameStart({ seed = null, firstPlayerIndex: forcedFirst = n
         creatures: creatures,
         items: items,
 
-        // Jugador que inició originalmente la partida.
+        // Jugador que inició originalmente la partida
         firstPlayerIndex: firstPlayerIndex,
 
-        // Jugador que inicia la ronda actual.
+        // Jugador que inicia la ronda actual
         roundFirstPlayerIndex: firstPlayerIndex,
 
         currentPlayerIndex: firstPlayerIndex,
@@ -90,7 +88,7 @@ export async function gameStart({ seed = null, firstPlayerIndex: forcedFirst = n
         reveal: null,
     };
 
-    // El primer turno de la partida no roba carta.
+    // El primer turno de la partida no roba carta
     startTurn(gameState.currentPlayer, false);
 
     return gameState;
@@ -99,15 +97,15 @@ export async function gameStart({ seed = null, firstPlayerIndex: forcedFirst = n
 
 export function startTurn(player, shouldDrawCard = true) {
 
-    // La habilidad 12 se puede usar una vez por turno.
+    // La habilidad 12 se puede usar una vez por turno
     player.sacrificeUsed = false;
-    // Las habilidades activas 4 y 68 también se usan una vez por turno.
+    // Las habilidades activas 4 y 68 también se usan una vez por turno
     player.activeUsed = {};
 
-    // Cartas robadas en este turno (para animarlas en la interfaz).
+    // Cartas robadas en este turno (para animarlas en la interfaz)
     const drawn = [];
 
-    // Robar una carta, excepto cuando se indique lo contrario.
+    // Robar una carta, excepto cuando se indique lo contrario
     if (shouldDrawCard) {
         if (player.hand.length < 8) {
             const card = drawCard(player);
@@ -118,7 +116,7 @@ export function startTurn(player, shouldDrawCard = true) {
         }
     }
 
-    // Robar una carta adicional por cada carta enviada al cementerio.
+    // Robar una carta adicional por cada carta enviada al cementerio
     const extraDraws = player.extraDraws ?? 0;
 
     for (let i = 0; i < extraDraws; i++) {
@@ -132,7 +130,7 @@ export function startTurn(player, shouldDrawCard = true) {
     player.extraDraws = 0;
     player.drawnThisTurn = drawn;
 
-    // Registrar el turno del jugador.
+    // Registrar el turno del jugador
     player.turn++;
 }
 
@@ -156,8 +154,7 @@ export function drawCard(player) {
 
 const OPENING_HAND_SIZE = 5;
 
-// Robar la mano inicial. Si no contiene ninguna criatura común,
-// regresar la mano al mazo, barajar y volver a robar.
+// Robar la mano inicial. Si no contiene ninguna criatura común, regresar la mano al mazo, barajar y volver a robar
 function drawOpeningHand(player) {
 
     const MAX_ATTEMPTS = 100;
@@ -172,13 +169,13 @@ function drawOpeningHand(player) {
             return;
         }
 
-        // Sin cartas comunes: devolver la mano al mazo y barajar.
+        // Sin cartas comunes: devolver la mano al mazo y barajar
         player.deck.push(...player.hand);
         player.hand.length = 0;
         shuffle(player.deck);
     }
 
-    // Respaldo (no debería ocurrir con 18 comunes de 40).
+    // Respaldo (no debería ocurrir con 18 comunes de 40)
     console.warn(`No se encontró una mano con cartas comunes para el Jugador ${player.id}.`);
 
     for (let i = 0; i < OPENING_HAND_SIZE; i++) {
@@ -186,8 +183,7 @@ function drawOpeningHand(player) {
     }
 }
 
-// Producción real de una criatura: base + bonos de habilidades.
-// Devuelve un arreglo en el mismo orden que creature.production.
+// Producción real de una criatura: base + bonos de habilidades. Devuelve un arreglo en el mismo orden que creature.production
 export function getCreatureProduction(creature, owner) {
 
     // Aturdida: no produce recursos.
@@ -200,12 +196,12 @@ export function getCreatureProduction(creature, owner) {
     return RESOURCE_ORDER.map((resource, index) => {
         const base = Number(creature.production?.[index] ?? 0);
 
-        // El bono solo mejora lo que la criatura ya produce.
+        // El bono solo mejora lo que la criatura ya produce
         return base > 0 ? base + bonus : base;
     });
 }
 
-// Recalcular la producción total del jugador.
+// Recalcular la producción total del jugador
 export function calculateProduction(player) {
 
     // Reiniciar la producción total.
@@ -245,23 +241,23 @@ export function calculateProduction(player) {
     return player.production;
 }
 
-// Una herramienta es de producción si genera al menos un recurso.
+// Una herramienta es de producción si genera al menos un recurso
 function producesResources(item) {
     return Object.values(item.production ?? {}).some(
         amount => Number(amount) > 0
     );
 }
 
-// Entregar los recursos al comienzo del turno.
+// Entregar los recursos al comienzo del turno
 export function turnProduction(player) {
 
-    // Actualizar la producción total.
+    // Actualizar la producción total
     calculateProduction(player);
 
     // Guardar las cantidades anteriores.
     const previousResources = { ...player.resources };
 
-    // Añadir los recursos respetando sus límites.
+    // Añadir los recursos respetando sus límites
     for (const resource of RESOURCE_ORDER) {
 
         const amount = player.production[resource];
@@ -271,7 +267,7 @@ export function turnProduction(player) {
         }
     }
 
-    // Habilidades que producen al entregar los recursos (ID 3).
+    // Habilidades que producen al entregar los recursos (ID 3)
     const abilityEvents = [];
 
     for (const creature of [...player.productionZone, ...player.battlefield].filter(Boolean)) {
@@ -283,7 +279,7 @@ export function turnProduction(player) {
         abilityEvents.push(...triggerAbilities(creature, "onProduction", { owner: player }));
     }
 
-    // Reducir la durabilidad de las herramientas de producción.
+    // Reducir la durabilidad de las herramientas de producción
     for (let i = player.toolbelt.length - 1; i >= 0; i--) {
 
         const item = player.toolbelt[i];
@@ -303,7 +299,7 @@ export function turnProduction(player) {
         }
     }
 
-    // Identificar qué recursos cambiaron.
+    // Identificar qué recursos cambiaron
     const updatedResources = {};
 
     for (const resource of Object.keys(player.resources)) {
@@ -323,7 +319,7 @@ export function turnProduction(player) {
 
 
 
-// Enviar una criatura al cementerio.
+// Enviar una criatura al cementerio
 export function creatureCardLost(player, zone, space) {
 
     if (zone !== "battlefield" && zone !== "productionZone") {

@@ -1,9 +1,5 @@
 import { io } from "socket.io-client";
 
-// Dirección del servidor.
-//  - En local: el mismo equipo (o el de tu red) en el puerto 3000.
-//  - En producción: se define al compilar con VITE_SERVER_URL.
-// Para pruebas: ?server=https://xxxx.trycloudflare.com en la dirección de la página.
 const SERVER_URL =
     new URLSearchParams(window.location.search).get("server") ??
     import.meta.env.VITE_SERVER_URL ??
@@ -27,8 +23,6 @@ export function disconnectSocket() {
     socket = null;
 }
 
-// Envía un mensaje y espera la respuesta del servidor (máximo 5 segundos).
-// Siempre devuelve { ok, ... }; nunca lanza error.
 export function request(socket, event, payload) {
 
     return new Promise(resolve => {

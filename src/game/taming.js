@@ -100,7 +100,7 @@ export function applyTorpor(player, creature) {
     if (!tool) {
         return {
             success: false,
-            message: "Necesitas una herramienta en el Espacio de Domesticación para dormir a la criatura."
+            // message: "Necesitas una herramienta en el Espacio de Domesticación para dormir a la criatura."
         };
     }
 
@@ -109,7 +109,7 @@ export function applyTorpor(player, creature) {
     if (torporPerUse <= 0) {
         return {
             success: false,
-            message: `${tool.name} no puede dormir criaturas.`
+            // message: `${tool.name} no puede dormir criaturas.`
         };
     }
 
@@ -123,7 +123,7 @@ export function applyTorpor(player, creature) {
     if (ammo && availableAmmo <= 0) {
         return {
             success: false,
-            message: `${tool.name} necesita ${ammo.name} para usarse.`
+            message: `${tool.name} necesita ${ammo.name} para usarse`
         };
     }
 
@@ -221,7 +221,7 @@ export function feedCreature(player, creature) {
     if (!foods) {
         return {
             success: false,
-            message: `${creature.name} tiene una dieta desconocida.`
+            message: `${creature.name} tiene una dieta desconocida`
         };
     }
 
@@ -236,7 +236,7 @@ export function feedCreature(player, creature) {
     if (availableFoods.length === 0) {
         return {
             success: false,
-            message: `Necesita ${cost} de ${getDietFoodText(creature)} para domesticarse.`
+            message: `Necesita ${cost} de ${getDietFoodText(creature)} para domesticarse`
         };
     }
 
@@ -289,7 +289,7 @@ export function advanceTaming(player, creature) {
                 stage: "sleeping",
                 torpor,
                 message:
-                    `${creature.name}: Dormir ${torpor.torporProgress}/${torpor.requiredTorpor}.` +
+                    `${creature.name}: Inconsciencia ${torpor.torporProgress}/${torpor.requiredTorpor}.` +
                     describeTorpor(torpor) +
                     nextStep
             };
@@ -318,7 +318,7 @@ export function advanceTaming(player, creature) {
         torpor,
         feeding,
         message:
-            `${creature.name} comió ${feeding.amount} de ${feeding.foodName} y fue domesticado.` +
-            `${spentText} Colócalo en el Campo de Batalla o en la Zona de Producción.`
+            `${creature.name} comió ${feeding.amount} de ${feeding.foodName} y fue domesticado` +
+            `${spentText} Colócalo en el Campo de Batalla o en la Zona de Producción`
     };
 }

@@ -16,16 +16,16 @@ export class NameScene extends Phaser.Scene {
         this.activeField = 0;
         this.cursorOn = true;
 
-        this.add.text(800, 200, "NOMBRE DE LOS JUGADORES", {
+        this.add.text(800, 250, "NOMBRE DE LOS JUGADORES", {
             fontSize: "44px",
             color: "#ffffff",
             fontStyle: "bold"
         }).setOrigin(0.5);
 
-        this.add.text(800, 262, "Escribe un nombre (máximo 12 letras). Tab o clic para cambiar de campo.", {
-            fontSize: "16px",
-            color: "#cbd5e1"
-        }).setOrigin(0.5);
+        // this.add.text(800, 262, "Escribe un nombre (máximo 12 letras). Tab o clic para cambiar de campo.", {
+        //     fontSize: "16px",
+        //     color: "#cbd5e1"
+        // }).setOrigin(0.5);
 
         this.fields = [0, 1].map(index => this.createField(index, 380 + index * 120));
 
@@ -37,15 +37,15 @@ export class NameScene extends Phaser.Scene {
             color: "#ff7777"
         }).setOrigin(0.5);
 
-        // Cursor parpadeante.
-        this.time.addEvent({
-            delay: 500,
-            loop: true,
-            callback: () => {
-                this.cursorOn = !this.cursorOn;
-                this.refreshFields();
-            }
-        });
+        // Parpadeo a lo tilín
+        // this.time.addEvent({
+        //     delay: 500,
+        //     loop: true,
+        //     callback: () => {
+        //         this.cursorOn = !this.cursorOn;
+        //         this.refreshFields();
+        //     }
+        // });
 
         // Evitar que Tab y Retroceso afecten a la página.
         this.input.keyboard.addCapture("TAB,BACKSPACE");
@@ -61,14 +61,13 @@ export class NameScene extends Phaser.Scene {
 
     createField(index, y) {
 
-        this.add.text(550, y - 38, `JUGADOR ${index + 1}`, {
+        this.add.text(550, y - 42, `JUGADOR ${index + 1}`, {
             fontSize: "14px",
             color: "#94a3b8",
             fontStyle: "bold"
         });
 
         const box = this.add.rectangle(800, y, 500, 56, 0x252a38)
-            .setStrokeStyle(2, 0x78839c)
             .setInteractive({ useHandCursor: true });
 
         const text = this.add.text(560, y, "", {
@@ -90,8 +89,7 @@ export class NameScene extends Phaser.Scene {
             x, y,
             300, 56,
             0x343b4c
-        ).setStrokeStyle(2, primary ? 0x7CFC90 : 0x78839c)
-        .setInteractive({ useHandCursor: true });
+        ).setInteractive({ useHandCursor: true });
 
         this.add.text(x, y, label, {
             fontSize: "20px",
@@ -142,8 +140,6 @@ export class NameScene extends Phaser.Scene {
 
             const isActive = index === this.activeField;
             const value = this.names[index];
-
-            field.box.setStrokeStyle(2, isActive ? 0x7CFC90 : 0x78839c);
 
             if (value === "" && !(isActive && this.cursorOn)) {
                 field.text

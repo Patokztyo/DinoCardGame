@@ -27,7 +27,7 @@ export function craftItem(player, craftingItem, slotIndex = null) {
   if (!hasEnoughResources(player, craftingItem.cost)) {
     return {
       success: false,
-      message: "No tienes suficientes recursos para fabricar este objeto."
+      // message: "No tienes suficientes recursos para fabricar este objeto."
     };
   }
 
@@ -43,7 +43,7 @@ export function craftItem(player, craftingItem, slotIndex = null) {
         return {
           success: false,
           requiresSlotChoice: true,
-          message: "El Cinturón de Herramientas está lleno. Elige qué herramienta deseas reemplazar."
+          // message: "El Cinturón de Herramientas está lleno. Elige qué herramienta deseas reemplazar."
         };
       }
 
@@ -56,7 +56,7 @@ export function craftItem(player, craftingItem, slotIndex = null) {
         ) {
           return {
             success: false,
-            message: "El espacio seleccionado no es válido."
+            // message: "El espacio seleccionado no es válido."
           };
         }
       }
@@ -72,7 +72,7 @@ export function craftItem(player, craftingItem, slotIndex = null) {
 
         return {
           success: true,
-          message: `${craftingItem.name} fabricado. Reemplazaste ${replacedTool.name}.`
+          // message: `${craftingItem.name} fabricado. Reemplazaste ${replacedTool.name}.`
         };
       }
 
@@ -80,7 +80,7 @@ export function craftItem(player, craftingItem, slotIndex = null) {
 
       return {
         success: true,
-        message: `${craftingItem.name} fabricado y añadido al Cinturón de Herramientas.`
+        // message: `${craftingItem.name} fabricado y añadido al Cinturón de Herramientas.`
       };
     }
 
@@ -95,9 +95,9 @@ export function craftItem(player, craftingItem, slotIndex = null) {
 
       return {
         success: true,
-        message: replacedTool
-          ? `${craftingItem.name} fabricado. Reemplazaste ${replacedTool.name}.`
-          : `${craftingItem.name} fabricado y equipado en el Espacio de Domesticación.`
+        // message: replacedTool
+        //   ? `${craftingItem.name} fabricado. Reemplazaste ${replacedTool.name}.`
+        //   : `${craftingItem.name} fabricado y equipado en el Espacio de Domesticación.`
       };
     }
 
@@ -127,7 +127,7 @@ export function craftItem(player, craftingItem, slotIndex = null) {
       if (currentAmount >= resourceLimit) {
         return {
           success: false,
-          message: `Ya tienes la cantidad máxima de ${craftingItem.name}.`
+          // message: `Ya tienes la cantidad máxima de ${craftingItem.name}.`
         };
       }
 
@@ -148,8 +148,8 @@ export function craftItem(player, craftingItem, slotIndex = null) {
 
       return {
         success: true,
-        message: `Fabricaste ${craftingItem.name}. Recibiste ${amountToAdd} unidades.`,
-        quantityAdded: amountToAdd
+        // message: `Fabricaste ${craftingItem.name}. Recibiste ${amountToAdd} unidades.`,
+        // quantityAdded: amountToAdd
       };
     }
 

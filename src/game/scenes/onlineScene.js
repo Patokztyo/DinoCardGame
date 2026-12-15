@@ -63,15 +63,15 @@ export class OnlineScene extends Phaser.Scene {
         this.bindSocket();
         this.updateStatus();
 
-        // Cursor parpadeante.
-        this.time.addEvent({
-            delay: 500,
-            loop: true,
-            callback: () => {
-                this.cursorOn = !this.cursorOn;
-                this.refreshInputs();
-            }
-        });
+        // Parpadeo tilín
+        // this.time.addEvent({
+        //     delay: 500,
+        //     loop: true,
+        //     callback: () => {
+        //         this.cursorOn = !this.cursorOn;
+        //         this.refreshInputs();
+        //     }
+        // });
 
         this.input.keyboard.addCapture("BACKSPACE");
         this.input.keyboard.on("keydown", this.handleKey, this);
@@ -164,11 +164,11 @@ export class OnlineScene extends Phaser.Scene {
     updateStatus() {
 
         if (this.socket.connected) {
-            this.statusText.setText("● Conectado al servidor").setColor("#7CFC90");
+            this.statusText.setText("● Conectado").setColor("#7CFC90");
         } else if (this.connectFailed) {
-            this.statusText.setText("● No se pudo conectar con el servidor. Reintentando...").setColor("#ff7777");
+            this.statusText.setText("● Desconectado").setColor("#ff7777");
         } else {
-            this.statusText.setText("○ Conectando al servidor...").setColor("#facc15");
+            this.statusText.setText("○ Conectando...").setColor("#facc15");
         }
     }
 
@@ -258,8 +258,7 @@ export class OnlineScene extends Phaser.Scene {
             { y: 460, role: "RIVAL", player: room.players[1], index: 1 }
         ].forEach(({ y, role, player, index }) => {
 
-            this.track(this.add.rectangle(800, y, 520, 48, 0x252a38)
-                .setStrokeStyle(1, player ? 0x7CFC90 : 0x78839c));
+            this.track(this.add.rectangle(800, y, 520, 48, 0x252a38));
 
             this.track(this.add.text(556, y, role, {
                 fontSize: "13px",
@@ -268,7 +267,7 @@ export class OnlineScene extends Phaser.Scene {
             }).setOrigin(0, 0.5));
 
             const label = player
-                ? `${player.name}${index === room.youIndex ? "  (tú)" : ""}`
+                ? `${player.name}${index === room.youIndex ? "" : ""}`
                 : "Esperando rival...";
 
             const text = this.track(this.add.text(690, y, label, {
@@ -298,7 +297,7 @@ export class OnlineScene extends Phaser.Scene {
             this.addButton(560, "INICIAR PARTIDA", true, () => this.startMatch(), hasRival);
 
             if (!hasRival) {
-                this.track(this.add.text(800, 597, "Necesitas un rival para empezar.", {
+                this.track(this.add.text(800, 597, "2 jugadores necesarios", {
                     fontSize: "12px",
                     color: "#94a3b8"
                 }).setOrigin(0.5));
@@ -341,8 +340,7 @@ export class OnlineScene extends Phaser.Scene {
     // Campo de texto: field es la propiedad que edita (name o code).
     addInput(y, field, placeholder, { width = 500, fontSize = "24px" } = {}) {
 
-        const box = this.track(this.add.rectangle(800, y, width, 64, 0x252a38)
-            .setStrokeStyle(2, 0x7CFC90));
+        const box = this.track(this.add.rectangle(800, y, width, 64, 0x252a38));
 
         const text = this.track(this.add.text(800, y, "", {
             fontSize,
@@ -355,8 +353,7 @@ export class OnlineScene extends Phaser.Scene {
 
     addButton(y, label, primary, onClick, enabled = true) {
 
-        const button = this.track(this.add.rectangle(800, y, 340, 56, 0x343b4c)
-            .setStrokeStyle(2, !enabled ? 0x3a4152 : primary ? 0x7CFC90 : 0x78839c));
+        const button = this.track(this.add.rectangle(800, y, 340, 56, 0x343b4c));
 
         this.track(this.add.text(800, y, label, {
             fontSize: "20px",
@@ -553,16 +550,9 @@ export class OnlineScene extends Phaser.Scene {
         const current = DECK_OPTIONS.find(deck => deck.id === room.deckId) ?? DECK_OPTIONS[0];
 
         const button = this.track(this.add.rectangle(x, y, 190, 48, 0x343b4c)
-            .setStrokeStyle(1, 0x78839c)
             .setInteractive({ useHandCursor: true }));
 
-        this.track(this.add.text(x, y - 11, "MAZO", {
-            fontSize: "10px",
-            color: "#94a3b8",
-            fontStyle: "bold"
-        }).setOrigin(0.5));
-
-        this.track(this.add.text(x, y + 7, `${current.name} ▼`, {
+        this.track(this.add.text(x, y, `${current.name} ▼`, {
             fontSize: "16px",
             color: "#ffffff",
             fontStyle: "bold"
@@ -591,7 +581,6 @@ export class OnlineScene extends Phaser.Scene {
             const selected = deck.id === room.deckId;
 
             const row = this.add.rectangle(x, optionY, 190, 40, selected ? 0x343b4c : 0x252a38)
-                .setStrokeStyle(1, selected ? 0x7CFC90 : 0x78839c)
                 .setInteractive({ useHandCursor: true });
 
             const label = this.add.text(x, optionY, deck.name, {
