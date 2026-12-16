@@ -100,7 +100,7 @@ export function applyTorpor(player, creature) {
     if (!tool) {
         return {
             success: false,
-            // message: "Necesitas una herramienta en el Espacio de Domesticación para dormir a la criatura."
+            message: "Necesitas una herramienta en el Espacio de Domesticación para dormir a la criatura."
         };
     }
 

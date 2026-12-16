@@ -7,7 +7,7 @@
 
 import {
     startTaming, continueTaming, placeTamedCreature, placeFirstCreature,
-    craftPlayerItem, sacrificeAlly, endPlayerTurn, useActiveAbility
+    craftPlayerItem, sacrificeAlly, moveCreature, endPlayerTurn, useActiveAbility
 } from "./setupGame.js";
 
 // Dónde está una criatura del tablero: { zone, slot } (o null).
@@ -65,6 +65,10 @@ export function applyAction(gameState, action) {
             break;
         }
 
+        case "move":
+            result = moveCreature(gameState, action.from, action.to);
+            break;
+
         case "activate": {
             const carrier = player[action.carrier?.zone]?.[action.carrier?.slot];
             result = useActiveAbility(gameState, carrier);
@@ -108,7 +112,9 @@ export function stateSummary(gameState) {
             productionZone: board(player.productionZone),
             toolbelt: player.toolbelt.map(item => [item.name, item.remainingDurability ?? null]),
             taming: names(player.tamingTargets ?? []),
-            tamingSlot: player.tamingSlot?.name ?? null
+            tamingSlot: player.tamingSlot?.name ?? null,
+            moved: player.hasMovedCreature,
+            activeUsed: player.activeUsed ?? {},
         }))
     };
 }

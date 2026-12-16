@@ -507,6 +507,38 @@ function allyAuraTemplate() {
     };
 }
 
+// AURA PROPIA: la portadora recibe el bono mientras esté en la zona indicada
+// y haya otra criatura con el nombre "partner" en esa misma zona (ID 26).
+// params: { zone, partner, attack?, health? }
+function partnerAuraTemplate() {
+    return {
+        trigger: null,
+
+        aura({ creature, target, owner }, params) {
+
+            // Solo se aplica a sí misma.
+            if (target !== creature || creature.boardZone !== params.zone) {
+                return null;
+            }
+
+            const zoneCards = params.zone === "battlefield"
+                ? owner.battlefield
+                : owner.productionZone;
+
+            const hasPartner = zoneCards.some(card =>
+                card &&
+                card !== creature &&
+                card.name === params.partner &&
+                Number(card.health) > 0
+            );
+
+            return hasPartner
+                ? { attack: params.attack ?? 0, health: params.health ?? 0 }
+                : null;
+        }
+    };
+}
+
 // Aplica estadísticas a una carta.
 // temporary: solo dura el combate (por ahora únicamente Ataque).
 // Aplica estadísticas a una carta. temporary: solo dura el combate.
@@ -1039,13 +1071,16 @@ function healthFromDamageTemplate() {
     return {
         trigger: "onHit",
 
-        run({ owner, creature, damage }, params) {
+        run({ owner, creature, damage, healthRemoved }, params) {
 
             if (Number(creature.health) <= 0) {
                 return null;
             }
 
-            const amount = Math.floor((Number(damage) || 0) * params.percent / 100);
+            // Salud realmente restada (si no viene, usa el daño total).
+            const dealt = Number(healthRemoved ?? damage) || 0;
+            const amount = Math.floor(dealt * params.percent / 100);
+            // ... el resto igual
 
             if (!(amount > 0)) {
                 return null;
@@ -1274,6 +1309,7 @@ const TEMPLATES = {
     blockOverkill: blockOverkillTemplate(),
     redrawHand: sacrificeAllyTemplate(),
     peekDeck:   sacrificeAllyTemplate(),
+    partnerAura: partnerAuraTemplate(),
 };
 
 // ---------------------------------------------------------
@@ -1282,15 +1318,17 @@ const TEMPLATES = {
 // ---------------------------------------------------------
 const CREATURE_ABILITIES = {
 //   1: [{ template: "growthPerRound", params: { stat: "production", zone: "productionZone", amount: 1 } }],
-  0: [{ template: "productionOnDeath", params: { resource: "meat", amount: 2 } }],                                        // Dodo
-  1: [{ template: "productionOnDeath", params: { resource: "hide", amount: 2, secondResource: "meat", secondAmount: 1 } }], // Ovis
+  0: [{ template: "productionOnDeath", params: { resource: "meat", amount: 2 } }],
+  1: [{ template: "productionOnDeath", params: { resource: "hide", amount: 2, secondResource: "meat", secondAmount: 1 } }],
   2: [{ template: "statusOnHit", params: { status: "poison", amount: 1 } }],
   3: [{ template: "periodicProduction", params: { resource: "metal", amount: 1, every: 2 } }],
   4:  [{ template: "peekDeck",   params: { stats: { health: 1 } } }],
   5: [{ template: "healthPerRound", params: { zone: "any", amount: -1 } }],
+  6: [{ template: "statusOnHit", params: { status: "stun", condition: "isCarnivore" } }],
   8: [{ template: "copyBoostOnEnter", params: { attack: 1, health: 1 } }],
   9: [{ template: "productionOnHit", params: { resource: "meat",  amount: 1, secondResource: "berry", secondAmount: 1 } }],
   10: [{ template: "productionOnKill", params: { resource: "meat",  amount: 2 } }], // Utahraptor
+  11: [{ template: "boostOnDeath", params: { targets: "allies", targetZone: "any", targetType: "Acuático", stats: { attack: 1, health: 1 } } }],
   12: [{ template: "sacrificeAlly", params: { stats: { attack: 2, health: 1 } } }],
   13: [{ template: "productionOnKill", params: { resource: "metal", amount: 2 } }], // Ankylosaurus
   14: [{ template: "boostOnEnterBoard", params: { targets: "allies", targetZone: "productionZone", stats: { health: 1 } } }],
@@ -1303,23 +1341,24 @@ const CREATURE_ABILITIES = {
   21: [{ template: "ignoreBattlefield", params: {} }],
   23: [{ template: "stealResource", params: { amount: 2 } }],
   24: [{ template: "statusOnHit", params: { status: "stun", condition: "lowerRarity" } }],
-  25: [{ template: "copyBoostOnEnter", params: { attack: 2, health: 0 } }],   // Hyaenodon
-  27: [{ template: "copyBoostOnEnter", params: { attack: 2, health: 1 } }],   // Direwolf
-  28: [{ template: "rewardAllySpend", params: { resource: "egg", stats: { attack: 1, health: 1 } } }],   // Oviraptor
+  25: [{ template: "copyBoostOnEnter", params: { attack: 2, health: 0 } }],
+  26: [{ template: "partnerAura", params: { zone: "battlefield", partner: "Mammoth", attack: 4, health: 3 } }],
+  27: [{ template: "copyBoostOnEnter", params: { attack: 2, health: 1 } }],
+  28: [{ template: "rewardAllySpend", params: { resource: "egg", stats: { attack: 1, health: 1 } } }],
   29: [{ template: "damageTaken",  params: { percent: 10 } }],
   30: [{ template: "boostBeforeAttack", params: { cost: { egg: 1 }, condition: "willFight", targets: "self", stats: { attack: 1, health: 2 } } }],
   31: [{ template: "damageDealt",  params: { percent: 50,  condition: "isAquatic" } }],
   32: [{ template: "boostOnRoundEnd", params: { cost: { meat: 3 }, zone: "battlefield", targets: "allies", targetZone: "battlefield", includeSelf: true, stats: { health: 2 } } }],
   33: [{ template: "boostBeforeAttack", params: { cost: { egg: 1 }, condition: "willAttack", targets: "self", temporary: true, stats: { attack: 4 } } }],
   34: [{ template: "productionOnDeath", params: { resource: "polymer", amount: 3 } }],
-  35: [{ template: "copyBoostOnEnter", params: { attack: 3, health: 2 } }], // Allosaurus
+  35: [{ template: "copyBoostOnEnter", params: { attack: 3, health: 2 } }],
   36: [{ template: "allyFlatReduction", params: { zone: "battlefield", amount: 2 } }],
-  37: [{ template: "growthPerRound", params: { stat: "attack", zone: "battlefield", amount: 2 } }],
+  37: [{ template: "growthPerRound", params: { stat: "attack", zone: "battlefield", amount: 4 } }],
   38: [{ template: "reflectDamage", params: { amount: 2 } }],
   39: [{ template: "productionOnDeath", params: { resource: "hide", amount: 5, secondResource: "meat", secondAmount: 4 } }],
   40: [{ template: "healthPerRound", params: { zone: "productionZone", amount: 1 } }],
   41: [{ template: "damageTaken",  params: { percent: 50,  condition: "inProductionZone" }}],
-  42: [{ template: "boostOnCombatStart", params: { cost: { egg: 3 }, targets: "allies", targetDiet: 3, stats: { attack: 2, health: 3 } } }],   // Gigantoraptor
+  42: [{ template: "boostOnCombatStart", params: { cost: { egg: 3 }, targets: "allies", targetDiet: 3, stats: { attack: 2, health: 3 } } }],
   44: [{ template: "healthPerRound", params: { zone: "any", amount: -3 } }],
   46: [{ template: "rarityLeader", params: { attack: 6 } }],
   47: [{ template: "damageDealt",  params: { percent: 50,  condition: "sameRarity" } }],
@@ -1333,8 +1372,8 @@ const CREATURE_ABILITIES = {
   55: [{ template: "boostOnEnterBoard", params: { targets: "allies", targetZone: "any", targetType: "Aéreo", stats: { attack: 2 } } }],
   56: [{ template: "damageDealt",  params: { percent: 250, condition: "isAquatic" } }],
   57: [{ template: "statusOnHit", params: { status: "poison", amount: 3, bonus: { condition: "isTerrestrial", multiplier: 2 } } }],
-  58: [{ template: "allyAura", params: { zone: "battlefield", targets: ["Utahraptor", "Microraptor", "Oviraptor", "Gigantoraptor"], attack: 2, health: 2 } }], // Megaraptor
-  59: [{ template: "allyAura", params: { zone: "battlefield", targets: ["Ichthyosaurus"], attack: 3, health: 3 } }],                           // Shastasaurus
+  58: [{ template: "allyAura", params: { zone: "battlefield", targets: ["Utahraptor", "Microraptor", "Oviraptor", "Gigantoraptor"], attack: 2, health: 2 } }],
+  59: [{ template: "allyAura", params: { zone: "battlefield", targets: ["Ichthyosaurus"], attack: 3, health: 3 } }],
   60: [{ template: "laneSwap", params: { enemy: true } }],
   61: [{ template: "laneSwap", params: { ally: true } }],
   62: [{ template: "laneSwap", params: { ally: true, enemy: true } }],

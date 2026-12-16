@@ -99,6 +99,7 @@ export function startTurn(player, shouldDrawCard = true) {
 
     // La habilidad 12 se puede usar una vez por turno
     player.sacrificeUsed = false;
+    player.hasMovedCreature = false;
     // Las habilidades activas 4 y 68 también se usan una vez por turno
     player.activeUsed = {};
 
@@ -549,10 +550,10 @@ export function effectiveHealth(creature, owner) {
 
 // Daño final de UN golpe, con las habilidades de ambos lados.
 // source/target pueden ser null (herramientas de respuesta, golpes al jugador).
-function calculateHitDamage(baseDamage, source, sourceOwner, target, targetOwner) {
+function calculateHitDamage(baseDamage, source, sourceOwner, target, targetOwner, applyDealt = true) {
 
     // % extra que inflige el atacante.
-    const dealt = source
+    const dealt = source && applyDealt
         ? getDamageDealtPercent(source, { owner: sourceOwner, other: target })
         : 0;
 
@@ -578,7 +579,14 @@ function calculateHitDamage(baseDamage, source, sourceOwner, target, targetOwner
 
     damage = damage * (1 + dealt / 100) * (1 - Math.min(taken, 100) / 100);
 
-    return Math.max(0, Math.round(damage));
+    const final = Math.round(damage);
+
+    // Un golpe real siempre hace al menos 1 de daño.
+    if (baseDamage > 0) {
+        return Math.max(1, final);
+    }
+
+    return Math.max(0, final);
 }
 
 // Buscar el golpe que derrotó a una criatura (el que cruza su salud a 0).
@@ -878,6 +886,70 @@ export function placeFirstCreature(gameState, handIndex, zone, slotIndex = null)
     };
 }
 
+// Mover una criatura del tablero a otro espacio (Campo de Batalla o Zona de
+// Producción). Si el espacio está ocupado, las dos cartas se intercambian.
+// Una vez por turno.
+export function moveCreature(gameState, from, to) {
+
+    const player = gameState.currentPlayer;
+
+    if (!player) {
+        return { success: false, message: "No hay un jugador activo." };
+    }
+
+    if (player.hasMovedCreature) {
+        return { success: false, message: "Ya moviste una criatura este turno." };
+    }
+
+    const isZone = zone => zone === "battlefield" || zone === "productionZone";
+    const isSlot = slot => Number.isInteger(slot) && slot >= 0 && slot < 3;
+
+    if (!from || !to || !isZone(from.zone) || !isZone(to.zone) || !isSlot(from.slot) || !isSlot(to.slot)) {
+        return { success: false, message: "El espacio seleccionado no es válido." };
+    }
+
+    if (from.zone === to.zone && from.slot === to.slot) {
+        return { success: false, message: "La criatura ya está en ese espacio." };
+    }
+
+    const creature = player[from.zone][from.slot];
+
+    if (!creature) {
+        return { success: false, message: "No hay ninguna criatura en ese espacio." };
+    }
+
+    const other = player[to.zone][to.slot] ?? null;
+
+    player[to.zone][to.slot] = creature;
+    player[from.zone][from.slot] = other;
+
+    // Solo reinicia el contador de rondas quien cambia de zona.
+    if (creature.boardZone !== to.zone) {
+        enterZone(creature, to.zone);
+    }
+
+    if (other && other.boardZone !== from.zone) {
+        enterZone(other, from.zone);
+    }
+
+    player.hasMovedCreature = true;
+
+    // Las auras dependen de la zona (Megaraptor, Shastasaurus, ID 26...).
+    const abilityEvents = refreshAuras(player);
+
+    return {
+        success: true,
+        creature,
+        swappedWith: other,
+        from,
+        to,
+        abilityEvents,
+        message: other
+            ? `${creature.name} y ${other.name} intercambiaron de lugar.`
+            : `${creature.name} se movió ${getZoneName(to.zone)}.`
+    };
+}
+
 // Refuerzos: solo si NINGUNO de los dos tiene criaturas en el Campo de Batalla
 // y AMBOS tienen criaturas en su Zona de Producción, estas pasan a pelear.
 // Refuerzos: si NINGUNO de los dos tiene criaturas en el Campo de Batalla,
@@ -1043,6 +1115,16 @@ function planAttacks(gameState) {
                 defender
             );
 
+            // Salud que realmente se le resta al objetivo (no más de la que le queda).
+            let healthRemoved = damage;
+
+            if (targetType !== "player") {
+                healthRemoved = Math.max(
+                    0,
+                    Math.min(damage, projectedHealth.get(target) ?? baseHealth(target))
+                );
+            }
+
             attacks.push({
                 attacker: attackingCreature,
                 attackerPlayer: attacker.id,
@@ -1050,7 +1132,8 @@ function planAttacks(gameState) {
                 target,
                 targetType,
                 targetSlot: targetType === "player" ? null : targetSlot,
-                damage
+                damage,
+                healthRemoved
             });
 
             if (targetType === "player") {
@@ -1222,20 +1305,30 @@ function resolveOverkill(gameState, defeatedCreatures, abilityEvents) {
             continue;
         }
 
-        // A la carta de detrás.
-        back.health = Number(back.health) - defeat.overkill;
+        // A la carta de detrás (con las reducciones de daño del objetivo).
+        const passedDamage = calculateHitDamage(
+            defeat.overkill,
+            defeat.killer ?? null,
+            defeat.killerOwner ?? null,
+            back,
+            owner,
+            false   // el % infligido del atacante ya se aplicó en el golpe original
+        );
+
+        // Si las reducciones lo anulan por completo, no pasa nada.
+        if (passedDamage <= 0) {
+            continue;
+        }
+
+        back.health = Number(back.health) - passedDamage;
 
         overflows.push({
             from: defeat.creature,
             playerId: owner.id,
             targetType: "creature",
             target: back,
-            damage: defeat.overkill
+            damage: passedDamage
         });
-
-        if (back.health > 0) {
-            continue;
-        }
 
         // ¿Evita caer?
         const saved = triggerAbilities(back, "onWouldDie", { gameState, owner });
@@ -1361,7 +1454,8 @@ export function resolveBattlefieldCombat(gameState) {
             gameState,
             owner,
             victim: attack.target,   // criatura o jugador
-            damage: attack.damage    // <-- NUEVO
+            damage: attack.damage,    // <-- NUEVO
+            healthRemoved: attack.healthRemoved
         }));
 
         // Habilidades "al ser golpeado": reaccionan al agresor.

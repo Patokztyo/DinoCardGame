@@ -4,7 +4,7 @@ import {
     gameStart, craftPlayerItem, endPlayerTurn, startTaming, continueTaming,
     placeTamedCreature, placeFirstCreature, calculatePlayerDamage, getCreatureProduction,
     effectiveAttack, effectiveHealth, checkSacrificeAlly, sacrificeAlly,
-    checkActiveAbility, activeTemplateOf
+    checkActiveAbility, activeTemplateOf, calculateProduction
 } from "../setupGame.js";
 import { hasAbilityTemplate } from "../abilities.js";
 import { getDietFoodText, getFeedingCost, getToolAmmo } from "../taming.js";
@@ -372,7 +372,16 @@ export class GameScene extends Phaser.Scene {
             return;
         }
 
+        const snapshot = this.placementSwapsZones(action)
+            ? this.captureCombatSnapshot()
+            : null;
+
         const result = this.act(action, { remote: true, message });
+
+        if (snapshot && result.success) {
+            this.runPlacementSwap(result, snapshot);
+            return;
+        }
 
         this.refreshBoardZones();
         this.refreshResourcesPanels();
@@ -498,7 +507,7 @@ export class GameScene extends Phaser.Scene {
 
         const cardTypeText = this.add.text(
             x, y - 116,
-            "Criatura",
+            "Criatura - " + creature.family,
             {
                 fontSize: "12px",
                 color: "#ffffff",
@@ -1346,6 +1355,10 @@ export class GameScene extends Phaser.Scene {
 
         const keys = Object.keys(resourceNames);
 
+        // player.production solo se actualiza al entregar recursos, así que
+        // se recalcula aquí para reflejar el tablero y el cinturón actuales.
+        const production = calculateProduction(player);
+
         keys.forEach((key, index) => {
 
             const column = Math.floor(index / 5);
@@ -1366,7 +1379,7 @@ export class GameScene extends Phaser.Scene {
             const amountText = this.add.text(
                 resourceX - 12,
                 resourceY,
-                `${amount}/${limit}`,
+                `${String(amount).padStart(2, "0")}/${limit}`,
                 {
                     fontSize: "14px",
                     color: "#ffffff",
@@ -1376,6 +1389,28 @@ export class GameScene extends Phaser.Scene {
 
             panel.add(image);
             panel.add(amountText);
+
+            // "+N" con lo que entrará antes del combate (solo recursos con producción;
+            // la munición no tiene). No cuenta más de lo que cabe bajo el límite.
+            const incoming = Math.min(
+                Number(production[key]) || 0,
+                Math.max(0, limit - amount)
+            );
+
+            if (incoming > 0) {
+                panel.add(
+                    this.add.text(
+                        amountText.x + amountText.width + 4,
+                        resourceY,
+                        `+${incoming}`,
+                        {
+                            fontSize: "14px",
+                            color: "#7CFC90",
+                            fontStyle: "bold"
+                        }
+                    ).setOrigin(0, 0.5)
+                );
+            }
         });
     }
 
@@ -1433,11 +1468,20 @@ export class GameScene extends Phaser.Scene {
     
     showCraftingPopup(player, playerName) {
 
-        // Solo el jugador activo puede fabricar.
-        if (player !== this.gameState.currentPlayer) {
+        // Solo el jugador activo puede fabricar. En online, quien no tiene el turno
+        // puede abrir el menú, pero solo para consultar.
+        if (!this.online && player !== this.gameState.currentPlayer) {
             console.warn("No Disponible");
             return;
         }
+
+        const readOnly = Boolean(this.online) && !this.isMyTurn();
+
+        // Solo el jugador activo puede fabricar.
+        // if (player !== this.gameState.currentPlayer) {
+        //     console.warn("No Disponible");
+        //     return;
+        // }
 
         // Cerrar la ventana anterior.
         if (this.craftingPopup) {
@@ -1536,7 +1580,7 @@ export class GameScene extends Phaser.Scene {
                     x + 55, y,
                     220, 52,
                     0x6D4723,
-                    0.45
+                    readOnly ? 0.25 : 0.45
                 ).setInteractive({ useHandCursor: true });
 
                 popup.add(rowBackground);
@@ -1733,6 +1777,13 @@ export class GameScene extends Phaser.Scene {
 
         renderToolbelt();
 
+        if (readOnly) {
+            this.showCraftingFeedback(
+                "No es tu turno: solo puedes consultar las recetas.",
+                "#facc15"
+            );
+        }
+
         // ---------------- Cerrar ----------------
 
         const closeButton = this.add.image(
@@ -1756,6 +1807,12 @@ export class GameScene extends Phaser.Scene {
     handleCraftingSelection(item) {
 
         if (!this.canActNow()) {
+            this.showCraftingFeedback(
+                this.online && !this.isMyTurn()
+                    ? "No es tu turno: solo puedes consultar las recetas."
+                    : "Espera a que terminen las animaciones.",
+                "#ff7777"
+            );
             return;
         }
 
@@ -2944,6 +3001,10 @@ export class GameScene extends Phaser.Scene {
             };
         }
 
+        const snapshot = this.placementSwapsZones(action)
+            ? this.captureCombatSnapshot()
+            : null;
+
         const result = this.act(action);
 
         if (!result.success) {
@@ -2957,6 +3018,12 @@ export class GameScene extends Phaser.Scene {
             : "#facc15";
 
         this.showFloatingMessage(result.message, color);
+
+        // Habilidad 71: animar el cambio de zonas del rival.
+        if (snapshot) {
+            this.time.delayedCall(0, () => this.runPlacementSwap(result, snapshot));
+            return true;
+        }
 
         // Redibujar en el siguiente fotograma para no destruir
         // la carta mientras Phaser aún procesa su evento.
@@ -3941,6 +4008,7 @@ export class GameScene extends Phaser.Scene {
         const killed = new Set();
         const graveyardCount = new Map(snapshot.graveyard);
         const healthShown = new Map(snapshot.playerHealth);
+        const playedOverflows = new Set();
 
         // 2. Los enfrentamientos, uno por uno.
         for (let i = 0; i < events.length; i++) {
@@ -4005,6 +4073,7 @@ export class GameScene extends Phaser.Scene {
 
             // Cartas derrotadas en este enfrentamiento.
             const dying = defeated.filter(d =>
+                d.cause !== "overkill" &&
                 !killed.has(d.creature) &&
                 lastEvent.get(d.creature) === i
             );
@@ -4066,10 +4135,19 @@ export class GameScene extends Phaser.Scene {
                     }
                 }
             }
+
+            // Si alguna cayó con daño sobrante, se muestra ahora
+            // y no al final del combate.
+            if (dying.length > 0) {
+                await this.playOverflowAnimation(
+                    result, snapshot, healthShown, graveyardCount,
+                    dying.map(d => d.creature), playedOverflows
+                );
+            }
         }
 
         // Daño sobrante que traspasa a la carta de detrás o al jugador.
-        await this.playOverflowAnimation(result, snapshot, healthShown, graveyardCount);
+        await this.playOverflowAnimation(result, snapshot, healthShown, graveyardCount, null, playedOverflows);
 
         if (!this.skipCombat) {
             await this.wait(300);
@@ -4098,6 +4176,33 @@ export class GameScene extends Phaser.Scene {
             }
 
             await this.wait(900);
+        }
+
+        // Criaturas que cayeron por Quemadura o Veneno.
+        const statusDefeated = result.statusDefeated ?? [];
+
+        if (statusDefeated.length > 0 && !this.skipCombat) {
+
+            const allEvents = result.abilityEvents ?? [];
+
+            for (const defeat of statusDefeated) {
+
+                for (const ability of allEvents) {
+                    if (ability.trigger === "onDeath" && ability.creature === defeat.creature) {
+                        this.showAbilityGains(ability, snapshot);
+                    }
+                }
+
+                await this.playDefeat(defeat, snapshot, graveyardCount);
+
+                this.showDeathBoosts(allEvents, [defeat.creature], snapshot);
+
+                for (const event of allEvents) {
+                    if (event.type === "stats" && event.trigger === "aura" && event.cause === defeat.creature) {
+                        this.showStatsEvent(event, snapshot);
+                    }
+                }
+            }
         }
 
         // Criaturas que evitaron caer.
@@ -4289,14 +4394,27 @@ export class GameScene extends Phaser.Scene {
         back.destroy();
     }
 
-    // Daño sobrante: una línea roja desde la carta caída hasta su nuevo objetivo.
-    async playOverflowAnimation(result, snapshot, healthShown, graveyardCount) {
+    // origins: cartas cuyo sobrante se muestra ahora (y los traspasos que se
+    // encadenan a partir de ellas). null = todos los que falten.
+    async playOverflowAnimation(result, snapshot, healthShown, graveyardCount, origins = null, played = new Set()) {
 
         const overflows = result.overflows ?? [];
         const defeated = result.defeatedCreatures ?? [];
         const events = result.abilityEvents ?? [];
 
+        const reachable = origins ? new Set(origins) : null;
+
         for (const overflow of overflows) {
+
+            if (played.has(overflow)) {
+                continue;
+            }
+
+            if (reachable && !reachable.has(overflow.from)) {
+                continue;
+            }
+
+            played.add(overflow);
 
             const from = snapshot.base.get(overflow.from);
 
@@ -4346,12 +4464,15 @@ export class GameScene extends Phaser.Scene {
                 }
             }
 
-            // Si el sobrante la derrotó, cae como cualquier otra carta.
+            // Si el sobrante la derrotó, cae como cualquier otra carta
+            // y su propio sobrante (si lo hay) se encadena.
             const defeat = defeated.find(d =>
                 d.cause === "overkill" && d.creature === overflow.target
             );
 
             if (defeat) {
+
+                reachable?.add(defeat.creature);
 
                 for (const ability of events) {
                     if (ability.trigger === "onDeath" && ability.creature === defeat.creature) {
@@ -4369,7 +4490,6 @@ export class GameScene extends Phaser.Scene {
                     }
                 }
 
-                // Lo que provoca ese sobrante en el vencedor original (ID 17, 69, 73...).
                 for (const ability of events) {
 
                     if (ability.trigger === "onKill" && ability.victim === defeat.creature) {
@@ -4937,47 +5057,127 @@ export class GameScene extends Phaser.Scene {
         this.tweens.add({ targets: text, scale: 1.5, duration: 150, yoyo: true });
     }
 
-    // Las dos cartas de cada carril se cruzan de lugar.
+    // Las cartas de cada carril se cruzan de lugar (si solo hay una, pasa a la otra zona).
     async playSwapAnimation(event, snapshot) {
 
         const moves = [];
+        const duration = this.skipCombat ? 0 : 600;
 
         for (const swap of event.swaps) {
 
-            const { nowInBattlefield, nowInProduction } = swap;
+            const owner = this.gameState.players.find(p => p.id === swap.playerId);
 
-            const cardUp = snapshot.cards.get(nowInBattlefield);      // antes estaba en Producción
-            const cardDown = snapshot.cards.get(nowInProduction);     // antes estaba en Batalla
-            const fromProduction = snapshot.base.get(nowInBattlefield);
-            const fromBattlefield = snapshot.base.get(nowInProduction);
-
-            if (!cardUp || !cardDown || !fromProduction || !fromBattlefield) {
+            if (!owner) {
                 continue;
             }
 
-            this.liftCard(cardUp);
-            this.liftCard(cardDown);
+            const entries = [
+                [swap.nowInBattlefield, this.getSlotPosition(owner, "battlefield", swap.lane)],
+                [swap.nowInProduction, this.getSlotPosition(owner, "productionZone", swap.lane)]
+            ];
 
-            const duration = this.skipCombat ? 0 : 600;
+            for (const [creature, target] of entries) {
 
-            moves.push(
-                this.tweenAsync({
-                    targets: cardUp, x: fromBattlefield.x, y: fromBattlefield.y,
+                if (!creature) {
+                    continue;
+                }
+
+                const card = snapshot.cards.get(creature);
+                const base = snapshot.base.get(creature);
+
+                if (!card || !base) {
+                    continue;
+                }
+
+                this.liftCard(card);
+
+                moves.push(this.tweenAsync({
+                    targets: card, x: target.x, y: target.y,
                     duration, ease: "Cubic.easeInOut"
-                }),
-                this.tweenAsync({
-                    targets: cardDown, x: fromProduction.x, y: fromProduction.y,
-                    duration, ease: "Cubic.easeInOut"
-                })
-            );
+                }));
 
-            // Las siguientes animaciones parten de las nuevas posiciones.
-            snapshot.base.set(nowInBattlefield, { ...fromProduction, x: fromBattlefield.x, y: fromBattlefield.y });
-            snapshot.base.set(nowInProduction, { ...fromBattlefield, x: fromProduction.x, y: fromProduction.y });
+                // Las siguientes animaciones parten de la nueva posición.
+                snapshot.base.set(creature, { ...base, x: target.x, y: target.y });
+            }
         }
 
         await Promise.all(moves);
         await this.wait(300);
+    }
+
+    // Posición en pantalla de un espacio del tablero.
+    getSlotPosition(owner, zone, slot) {
+
+        const isPlayer2 = owner === this.player2;
+        const displaySlot = isPlayer2 ? 2 - slot : slot;
+
+        if (zone === "battlefield") {
+            return { x: 650 + displaySlot * 150, y: isPlayer2 ? 390 : 510 };
+        }
+
+        return { x: 800 + (displaySlot - 1) * 78, y: (isPlayer2 ? 265 : 635) + 13 };
+    }
+
+    // Redibuja el Campo de Batalla y la Zona de Producción de un jugador.
+    redrawZonesOf(player) {
+
+        const isMine = player === this.player1;
+
+        this.drawCreatureSlots(player, 650, isMine ? 510 : 390);
+
+        this.drawPlayerZonePanel(
+            player, 800, isMine ? 635 : 265, 283, 130,
+            "ZONA DE PRODUCCIÓN", player.productionZone,
+            "creature", "productionZoneVisual", 3, true
+        );
+    }
+
+    // ¿La acción coloca una criatura con la habilidad 71? Se pregunta ANTES de aplicarla.
+    placementSwapsZones(action) {
+
+        const player = this.gameState.currentPlayer;
+
+        const creature = action.type === "placeTamed"
+            ? player.tamingTargets[action.tamingIndex]
+            : action.type === "placeFirst"
+                ? player.hand[action.handIndex]
+                : null;
+
+        return Boolean(creature) && hasAbilityTemplate(creature, "swapEnemyZones");
+    }
+
+    // Colocación con la habilidad 71: las cartas del rival se cruzan de zona.
+    async runPlacementSwap(result, snapshot) {
+
+        const placer = this.gameState.currentPlayer;
+        const events = result.abilityEvents ?? [];
+
+        // Lo que no depende del rival se dibuja ya (la criatura recién colocada, la mano...).
+        this.drawHand();
+        this.drawPlayer2Hand();
+        this.refreshResourcesPanels();
+        this.drawTamingTarget(this.player1, 1360, 650);
+        this.drawTamingTarget(this.player2, 240, 250);
+        this.redrawZonesOf(placer);
+
+        this.beginAnimationLayer();
+
+        try {
+
+            for (const event of events.filter(e => e.type === "swap")) {
+                await this.playSwapAnimation(event, snapshot);
+            }
+
+        } catch (error) {
+            console.error("Error en la animación:", error);
+        } finally {
+            this.combatAnimating = false;
+            this.buildBoard();
+
+            // Auras y demás cambios provocados por la colocación.
+            this.showStatEvents(events.filter(e => e.type !== "swap"));
+            this.processRemoteQueue();
+        }
     }
 
     // Mostrar los recursos ganados por una habilidad sobre su criatura.
@@ -5670,20 +5870,125 @@ export class GameScene extends Phaser.Scene {
         cardContainer.setInteractive();
 
         cardContainer.on("pointerdown", (pointer) => {
+
+            cardContainer.wasDragged = false;
+
             if (pointer.rightButtonDown()) {
                 this.showCardPreview(cardData, cardType);
             }
         });
 
-        // Clic izquierdo en una criatura: habilidades activas (ID 12).
-        if (cardType === "creature") {
-            cardContainer.on("pointerup", (pointer) => {
-                if (pointer.rightButtonReleased()) {
-                    return;
-                }
-                this.handleBoardCreatureClick(cardData);
-            });
+        if (cardType !== "creature") {
+            return;
         }
+
+        // Clic izquierdo en una criatura: habilidades activas.
+        // Si fue un arrastre, no cuenta como clic.
+        cardContainer.on("pointerup", (pointer) => {
+
+            if (pointer.rightButtonReleased() || cardContainer.wasDragged) {
+                return;
+            }
+
+            this.handleBoardCreatureClick(cardData);
+        });
+
+        // Las criaturas propias del tablero se pueden mover arrastrándolas.
+        const isOwn =
+            this.player1.battlefield.includes(cardData) ||
+            this.player1.productionZone.includes(cardData);
+
+        if (isOwn) {
+            this.enableBoardDrag(cardContainer, cardData);
+        }
+    }
+
+    // Arrastrar una criatura propia a otro espacio del tablero (una vez por turno).
+    enableBoardDrag(card, creature) {
+
+        this.input.setDraggable(card);
+
+        card.on("dragstart", (pointer) => {
+
+            // Se marca siempre para que el arrastre no cuente como clic.
+            card.wasDragged = true;
+            card.ignoreDrag = true;
+
+            if (!pointer.leftButtonDown()) {
+                return;
+            }
+
+            let blocked = null;
+
+            if (this.sacrificeMode || this.combatAnimating || !this.canActNow()) {
+                blocked = this.online && !this.isMyTurn() ? "No es tu turno." : "No puedes mover cartas ahora.";
+            } else if (this.player1.hasMovedCreature) {
+                blocked = "Ya moviste una criatura este turno.";
+            }
+
+            if (blocked) {
+                this.showFloatingMessage(blocked, "#ff7777");
+                return;
+            }
+
+            card.ignoreDrag = false;
+
+            this.clearHandSelection();
+            this.hideCardPreview();
+
+            // Por encima del resto del tablero mientras se arrastra.
+            this.liftCard(card);
+            card.setScale(0.35);
+        });
+
+        card.on("drag", (pointer, dragX, dragY) => {
+
+            if (!card.ignoreDrag) {
+                card.setPosition(dragX, dragY);
+            }
+        });
+
+        card.on("dragend", (pointer) => {
+
+            if (card.ignoreDrag) {
+                card.ignoreDrag = false;
+                return;
+            }
+
+            const dropZone = this.getDropZoneAt(pointer.x, pointer.y);
+            let result = null;
+
+            if (dropZone && dropZone.zone !== "tamingSlot") {
+
+                const from = locateCreature(this.player1, creature);
+
+                const sameSpot = from &&
+                    from.zone === dropZone.zone &&
+                    from.slot === dropZone.slotIndex;
+
+                if (from && !sameSpot) {
+                    result = this.act({
+                        type: "move",
+                        from,
+                        to: { zone: dropZone.zone, slot: dropZone.slotIndex }
+                    });
+
+                    this.showFloatingMessage(
+                        result.message,
+                        result.success ? "#7CFC90" : "#ff7777"
+                    );
+                }
+            }
+
+            // Se redibuja en el siguiente fotograma: la carta arrastrada se
+            // destruye y el tablero vuelve a dibujarse (si no se movió, regresa sola).
+            this.time.delayedCall(0, () => {
+                card.destroy();
+                this.refreshBoardZones();
+                this.refreshResourcesPanels();
+                this.showStatEvents(result?.success ? result.abilityEvents : []);
+            });
+        });
     }
 
     showCardPreview(cardData, cardType) {
