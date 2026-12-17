@@ -6,7 +6,7 @@ export function equipTamingTool(player, craftingItem) {
     if (craftingItem.type !== TAMING_TOOL_TYPE) {
         return {
             success: false,
-            message: `${craftingItem.name} no puede colocarse en el Espacio de Domesticación.`
+            // message: `${craftingItem.name} no puede colocarse en el Espacio de Domesticación.`
         };
     }
 
@@ -15,7 +15,7 @@ export function equipTamingTool(player, craftingItem) {
 
     return {
         success: true,
-        message: `${craftingItem.name} equipado en el Espacio de Domesticación.`
+        // message: `${craftingItem.name} equipado en el Espacio de Domesticación.`
     };
 }
 
@@ -33,6 +33,6 @@ export function removeTamingTool(player) {
     return {
         success: true,
         item: removedTool,
-        message: `${removedTool.name} retirado del Espacio de Domesticación.`
+        // message: `${removedTool.name} retirado del Espacio de Domesticación.`
     };
 }

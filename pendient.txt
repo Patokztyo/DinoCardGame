@@ -1,5 +1,5 @@
--Inventarse una mecánica para evitar trabas de gameplay.
--Los nombres de los jugadores largos están mal puestos.
+-Inventarse una mecánica para evitar trabas de gameplay relacionado a no tener recursos.
 -Añadir visual para la cantidad de cartas perdidas.
--Rareza 5 solo por invocación.
--Hacer carta de Victor.
+-Añadir las habilidades de transformación.
+
+-OPCIONAL: Añadir un event log con los message.

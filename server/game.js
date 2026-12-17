@@ -22,6 +22,9 @@ const VALIDATORS = {
     endTurn: () => true
 };
 
+// Tope de acciones guardadas por partida (evita que un cliente llene la memoria).
+const MAX_LOG = 5000;
+
 export function createGameSession(playerIds, random = Math.random, decks = playerIds.map(() => "procedural")) {
 
     const firstPlayerIndex = Math.floor(random() * 2);
@@ -38,14 +41,32 @@ export function createGameSession(playerIds, random = Math.random, decks = playe
         roundFirst: firstPlayerIndex,
 
         loaded: new Set(),
-        begun: false
+        begun: false,
+
+        loaded: new Set(),
+        begun: false,
+
+        log: [],                 // acciones aceptadas, en orden (para reconstruir la partida)
+        resuming: new Set()      // jugadores que están volviendo y aún no terminan de cargar
     };
 
-    // Un jugador terminó de cargar. Devuelve true cuando ya pueden empezar los dos.
+    // Un jugador terminó de cargar.
+    //  true      -> ya pueden empezar los dos (inicio normal)
+    //  "resumed" -> quien volvió terminó de cargar; la partida continúa
     function markLoaded(playerId) {
 
-        if (!playerIds.includes(playerId) || session.begun) {
+        if (!playerIds.includes(playerId)) {
             return false;
+        }
+
+        if (session.begun) {
+
+            if (!session.resuming.has(playerId)) {
+                return false;
+            }
+
+            session.resuming.delete(playerId);
+            return "resumed";
         }
 
         session.loaded.add(playerId);
@@ -58,11 +79,27 @@ export function createGameSession(playerIds, random = Math.random, decks = playe
         return false;
     }
 
+    // Un jugador nuevo ocupa un asiento libre (reconexión).
+    function replacePlayer(seat, newId) {
+
+        session.loaded.delete(playerIds[seat]);
+        playerIds[seat] = newId;
+
+        // Hasta que termine de cargar no se aceptan acciones: las perdería.
+        if (session.begun) {
+            session.resuming.add(newId);
+        }
+    }
+
     // Valida una acción. Si es correcta, avanza el turno cuando corresponde.
     function acceptAction(playerId, message) {
 
         if (!session.begun) {
             return { ok: false, error: "NOT_STARTED" };
+        }
+
+        if (session.resuming.size > 0) {
+            return { ok: false, error: "PAUSED" };
         }
 
         const index = playerIds.indexOf(playerId);
@@ -76,6 +113,10 @@ export function createGameSession(playerIds, random = Math.random, decks = playe
 
         if (!validate || !validate(action)) {
             return { ok: false, error: "INVALID_ACTION" };
+        }
+
+        if (session.log.length >= MAX_LOG) {
+            return { ok: false, error: "LOG_FULL" };
         }
 
         if (action.type === "endTurn") {
@@ -93,19 +134,25 @@ export function createGameSession(playerIds, random = Math.random, decks = playe
         const hash = typeof message.hash === "string" ? message.hash.slice(0, 16) : null;
         const debug = message.debug && typeof message.debug === "object" ? message.debug : undefined;
 
+        session.log.push({ action, hash });
+
         return { ok: true, relay: { action, hash, debug } };
     }
+
+    const startPayload = playerId => ({
+        seed: session.seed,
+        firstPlayerIndex: session.firstPlayerIndex,
+        decks: session.decks,
+        youIndex: playerIds.indexOf(playerId)
+    });
 
     return {
         session,
         markLoaded,
         acceptAction,
-        startPayload: playerId => ({
-            seed: session.seed,
-            firstPlayerIndex: session.firstPlayerIndex,
-            // Mazo de cada jugador (ambos navegadores necesitan generar los dos).
-            decks: session.decks,
-            youIndex: playerIds.indexOf(playerId)
-        })
+        replacePlayer,
+        startPayload,
+        // Para quien vuelve: lo mismo y, además, todo lo que ya ocurrió.
+        resumePayload: playerId => ({ ...startPayload(playerId), log: session.log })
     };
 }

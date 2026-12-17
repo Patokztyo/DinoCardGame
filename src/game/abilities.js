@@ -814,12 +814,11 @@ function periodicProductionTemplate() {
 }
 
 // EVENTO: al golpear, roba recursos del más abundante del rival.
-// params: { amount }
 function stealResourceTemplate() {
     return {
         trigger: "onHit",
 
-        run({ gameState, owner, creature }, params) {
+        run({ gameState, owner, creature, victim }, params) {
 
             const enemy = gameState.players.find(player => player !== owner);
 
@@ -858,6 +857,7 @@ function stealResourceTemplate() {
                 playerId: owner.id,
                 creature,
                 stolenFrom: enemy.id,
+                victim,
                 gains: [{ resource: top.resource, amount: amountAdded }]
             };
         }
@@ -1071,18 +1071,16 @@ function healthFromDamageTemplate() {
     return {
         trigger: "onHit",
 
-        run({ owner, creature, damage, healthRemoved }, params) {
+        run({ owner, creature, victim, damage, healthRemoved }, params) {
 
             if (Number(creature.health) <= 0) {
                 return null;
             }
 
-            // Salud realmente restada (si no viene, usa el daño total).
             const dealt = Number(healthRemoved ?? damage) || 0;
             const amount = Math.floor(dealt * params.percent / 100);
-            // ... el resto igual
 
-            if (!(amount > 0)) {
+            if (!(amount > 0) || !(creature.health > 0)) {
                 return null;
             }
 
@@ -1093,15 +1091,13 @@ function healthFromDamageTemplate() {
                 trigger: "onHit",
                 playerId: owner.id,
                 creature,
+                vvictim,
                 changes
             };
         }
     };
 }
 
-// EVENTO (ID 71): al colocarse, el rival intercambia Producción y Campo de Batalla.
-// Carril por carril; mueve también a las cartas que no tienen pareja.
-// params: { requirePair? }  true = solo carriles donde hay carta en las dos zonas.
 function swapEnemyZonesTemplate() {
     return {
         trigger: "onEnterBoard",
@@ -1341,7 +1337,10 @@ const CREATURE_ABILITIES = {
   21: [{ template: "ignoreBattlefield", params: {} }],
   23: [{ template: "stealResource", params: { amount: 2 } }],
   24: [{ template: "statusOnHit", params: { status: "stun", condition: "lowerRarity" } }],
-  25: [{ template: "copyBoostOnEnter", params: { attack: 2, health: 0 } }],
+  25: [
+    { template: "copyBoostOnEnter", params: { attack: 2, health: 0 } },
+    { template: "boostOnKill", params: { survives: true, targets: "self", stats: { health: 3 } } }
+  ],
   26: [{ template: "partnerAura", params: { zone: "battlefield", partner: "Mammoth", attack: 4, health: 3 } }],
   27: [{ template: "copyBoostOnEnter", params: { attack: 2, health: 1 } }],
   28: [{ template: "rewardAllySpend", params: { resource: "egg", stats: { attack: 1, health: 1 } } }],
@@ -1358,14 +1357,14 @@ const CREATURE_ABILITIES = {
   39: [{ template: "productionOnDeath", params: { resource: "hide", amount: 5, secondResource: "meat", secondAmount: 4 } }],
   40: [{ template: "healthPerRound", params: { zone: "productionZone", amount: 1 } }],
   41: [{ template: "damageTaken",  params: { percent: 50,  condition: "inProductionZone" }}],
-  42: [{ template: "boostOnCombatStart", params: { cost: { egg: 3 }, targets: "allies", targetDiet: 3, stats: { attack: 2, health: 3 } } }],
+  42: [{ template: "boostOnCombatStart", params: { cost: { egg: 3 }, targets: "allies", targetDiet: 3, stats: { attack: 2, health: 2 } } }],
   44: [{ template: "healthPerRound", params: { zone: "any", amount: -3 } }],
   46: [{ template: "rarityLeader", params: { attack: 6 } }],
   47: [{ template: "damageDealt",  params: { percent: 50,  condition: "sameRarity" } }],
   48: [{ template: "allyAura", params: { zone: "battlefield", targets: "allies", attack: 3, health: 1 } }],
   49: [{ template: "damageTaken",  params: { percent: 25,  condition: "isHerbivore" } }],
-  50: [{ template: "boostOnKill", params: { survives: true, targets: "self", stats: { attack: 3, health: 2 } } }],
-  51: [{ template: "statusOnHit", params: { status: "burn", amount: 3 } }],
+  50: [{ template: "boostOnKill", params: { survives: true, targets: "self", stats: { attack: 3, health: 3 } } }],
+  51: [{ template: "statusOnHit", params: { status: "burn", amount: 4 } }],
   52: [{ template: "productionOnHit", params: { resource: "meat",  amount: 3, secondResource: "hide", secondAmount: 2 } }],
   53: [{ template: "productionOnEnterBoard", params: { resource: "metal", amount: 1 } }],
   54: [{ template: "boostOnDeath", params: { targets: "allies", targetZone: "any", targetType: "Aéreo", stats: { health: 2 } } }],
@@ -1379,7 +1378,7 @@ const CREATURE_ABILITIES = {
   62: [{ template: "laneSwap", params: { ally: true, enemy: true } }],
   63: [{ template: "damageDealt",  params: { percent: 100, condition: "isDesert" } }],
   64: [{ template: "boostBeforeAttack", params: { condition: ["evenRound", "willAttack"], targets: "self", temporary: true, stats: { attack: 3, health: 2 } } }],
-  65: [{ template: "statusOnHitBy", params: { status: "poison", amount: 3 } }],
+  65: [{ template: "statusOnHitBy", params: { status: "poison", amount: 2 } }],
   66: [{ template: "poisonBoost", params: { amount: 1 } }],
   67: [{ template: "statusImmunity", params: { zone: "battlefield", statuses: ["burn", "freeze"] } }],
   68: [{ template: "redrawHand", params: { count: 5, stats: { attack: 2, health: 2 } } }],
@@ -1398,7 +1397,7 @@ const CREATURE_ABILITIES = {
   ],
   79: [
         { template: "statusOnHit", params: { status: "burn", amount: 2 } },
-        { template: "statusOnHit", params: { status: "poison", amount: 3 } }
+        { template: "statusOnHit", params: { status: "poison", amount: 2 } }
   ],
   80: [{ template: "stunRandomBeforeAttack", params: { zone: "battlefield", condition: "oddRound" } }],
 

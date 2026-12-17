@@ -30,7 +30,7 @@ export function buildDeck(deckId, creatures) {
             return searchForDeck(creatures, deckStatus);
 
         case "booster":
-            const deckBooster = ["Compsognathus", "Lystrosaurus", "Titanomyrma", "Archaeopteryx", "Utahraptor", "Ovis", "Troodon", "Hyaenodon", "Pteranodon", "Trilobite", "Triceratops", "Ankylosaurus", "Direwolf", "Megalosaurus", "Daeodon", "Woolly Rhino", "Therizinosaurus", "Yutyrannus"];
+            const deckBooster = ["Pachycephalosaurus", "Lystrosaurus", "Titanomyrma", "Archaeopteryx", "Utahraptor", "Ovis", "Troodon", "Hyaenodon", "Pteranodon", "Trilobite", "Triceratops", "Ankylosaurus", "Direwolf", "Megalosaurus", "Daeodon", "Woolly Rhino", "Therizinosaurus", "Yutyrannus"];
             return searchForDeck(creatures, deckBooster);
     }
 }

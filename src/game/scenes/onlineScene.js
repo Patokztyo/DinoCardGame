@@ -100,7 +100,9 @@ export class OnlineScene extends Phaser.Scene {
                         seed: data.seed,
                         firstPlayerIndex: data.firstPlayerIndex,
                         decks: data.decks,
-                        myIndex: data.youIndex
+                        myIndex: data.youIndex,
+                        roomCode: data.roomCode,
+                        log: data.log ?? []
                     }
                 });
             },

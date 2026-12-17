@@ -147,11 +147,20 @@ export function advanceStatuses(creature, owner, { thawedByCombat = false } = {}
     // Veneno: 1 de daño por ronda; se va al llegar a 0.
     if (statuses.poison > 0) {
 
-        creature.health = Number(creature.health) - 1;
+
+        let poisonDamage = 1;
+        if(statuses.poison > 3) {
+            poisonDamage = 3;
+        } else {
+            poisonDamage = statuses.poison;
+        }
+
+
+        creature.health = Number(creature.health) - poisonDamage;
         statuses.poison -= 1;
         tookDamage = true;
 
-        events.push(statusEvent("tick", "poison", creature, owner, { amount: 1, remaining: statuses.poison }));
+        events.push(statusEvent("tick", "poison", creature, owner, { amount: poisonDamage, remaining: statuses.poison }));
 
         if (statuses.poison === 0) {
             events.push(statusEvent("remove", "poison", creature, owner, { amount: 0 }));

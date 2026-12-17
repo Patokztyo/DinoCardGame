@@ -10,6 +10,9 @@ export const CODE_LENGTH = 4;
 // Una sala que nadie ocupa se borra pasado este tiempo.
 export const WAITING_TTL_MS = 10 * 60 * 1000;
 
+// Una partida en curso espera tanto tiempo a que alguien ocupe el asiento vacío.
+export const RECONNECT_TTL_MS = 10 * 60 * 1000;
+
 export function createRoomManager({ now = Date.now, random = Math.random } = {}) {
 
     const rooms = new Map();    // código -> sala
@@ -53,35 +56,6 @@ export function createRoomManager({ now = Date.now, random = Math.random } = {})
         };
 
         rooms.set(code, room);
-        roomOf.set(playerId, code);
-
-        return { ok: true, room };
-    }
-
-    function joinRoom(playerId, rawCode, name) {
-
-        if (roomOf.has(playerId)) {
-            return { ok: false, error: "ALREADY_IN_ROOM" };
-        }
-
-        const code = String(rawCode ?? "").trim().toUpperCase();
-
-        if (!/^[A-Z0-9]{4}$/.test(code)) {
-            return { ok: false, error: "INVALID_CODE" };
-        }
-
-        const room = rooms.get(code);
-
-        if (!room) {
-            return { ok: false, error: "NOT_FOUND" };
-        }
-
-        if (room.players.length >= 2) {
-            return { ok: false, error: "FULL" };
-        }
-
-        room.players.push({ id: playerId, name, deckId: DEFAULT_DECK });
-        room.status = "ready";
         roomOf.set(playerId, code);
 
         return { ok: true, room };
@@ -139,11 +113,60 @@ export function createRoomManager({ now = Date.now, random = Math.random } = {})
         return { ok: true, room };
     }
 
+    function joinRoom(playerId, rawCode, name) {
+
+        if (roomOf.has(playerId)) {
+            return { ok: false, error: "ALREADY_IN_ROOM" };
+        }
+
+        const code = String(rawCode ?? "").trim().toUpperCase();
+
+        if (!/^[A-Z0-9]{4}$/.test(code)) {
+            return { ok: false, error: "INVALID_CODE" };
+        }
+
+        const room = rooms.get(code);
+
+        if (!room) {
+            return { ok: false, error: "NOT_FOUND" };
+        }
+
+        // Partida en curso: solo se puede ocupar un asiento que quedó libre.
+        if (room.started) {
+
+            const seat = room.players.findIndex(player => player.id === null);
+
+            if (seat === -1) {
+                return { ok: false, error: "FULL" };
+            }
+
+            // El asiento conserva su nombre y su mazo: la partida es la misma.
+            room.players[seat].id = playerId;
+            roomOf.set(playerId, code);
+
+            // Si queda otro asiento libre, la espera se cuenta desde ahora.
+            room.vacantSince = room.players.some(player => player.id === null) ? now() : null;
+
+            return { ok: true, room, seat, rejoined: true };
+        }
+
+        if (room.players.length >= 2) {
+            return { ok: false, error: "FULL" };
+        }
+
+        room.players.push({ id: playerId, name, deckId: DEFAULT_DECK });
+        room.status = "ready";
+        roomOf.set(playerId, code);
+
+        return { ok: true, room };
+    }
+
     // Un jugador sale (o se desconecta). Devuelve null si no estaba en ninguna.
-    //  - Si es el invitado y la partida no empezó (lobby): la sala sigue
-    //    abierta esperando otro rival (closed: false).
+    //  - Invitado en el lobby: la sala sigue abierta esperando otro rival.
+    //  - Partida en curso: su asiento queda libre para volver a entrar con el código
+    //    (vacated: true). Con close: true la sala se cierra (fin de partida).
     //  - En cualquier otro caso la sala se cierra (closed: true).
-    function leave(playerId) {
+    function leave(playerId, { close = false } = {}) {
 
         const code = roomOf.get(playerId);
 
@@ -158,7 +181,8 @@ export function createRoomManager({ now = Date.now, random = Math.random } = {})
             return null;
         }
 
-        const isGuest = room.players.length === 2 && room.players[1].id === playerId;
+        const seat = room.players.findIndex(player => player.id === playerId);
+        const isGuest = room.players.length === 2 && seat === 1;
 
         if (isGuest && !room.started) {
 
@@ -169,7 +193,21 @@ export function createRoomManager({ now = Date.now, random = Math.random } = {})
             return { room, others: [room.players[0]], closed: false };
         }
 
-        const others = room.players.filter(player => player.id !== playerId);
+        if (room.started && !close && seat !== -1) {
+
+            room.players[seat].id = null;
+            room.vacantSince = now();
+
+            return {
+                room,
+                seat,
+                others: room.players.filter(player => player.id !== null),
+                closed: false,
+                vacated: true
+            };
+        }
+
+        const others = room.players.filter(player => player.id !== null && player.id !== playerId);
 
         for (const other of others) {
             roomOf.delete(other.id);
@@ -180,20 +218,28 @@ export function createRoomManager({ now = Date.now, random = Math.random } = {})
         return { room, others, closed: true };
     }
 
-    // Borra las salas que llevan demasiado tiempo esperando rival.
+    // Borra las salas abandonadas: sin rival, o con un asiento libre demasiado tiempo.
     function sweep() {
 
         const expired = [];
 
         for (const room of rooms.values()) {
 
-            if (room.status === "waiting" && now() - room.createdAt > WAITING_TTL_MS) {
+            const waitingTooLong =
+                room.status === "waiting" && now() - room.createdAt > WAITING_TTL_MS;
+
+            const vacantTooLong =
+                room.started && room.vacantSince != null && now() - room.vacantSince > RECONNECT_TTL_MS;
+
+            if (waitingTooLong || vacantTooLong) {
 
                 expired.push(room);
                 rooms.delete(room.code);
 
                 for (const player of room.players) {
-                    roomOf.delete(player.id);
+                    if (player.id) {
+                        roomOf.delete(player.id);
+                    }
                 }
             }
         }

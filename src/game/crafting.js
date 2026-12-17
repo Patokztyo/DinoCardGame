@@ -96,8 +96,8 @@ export function craftItem(player, craftingItem, slotIndex = null) {
       return {
         success: true,
         message: replacedTool
-          // ? `${craftingItem.name} fabricado. Reemplazaste ${replacedTool.name}.`
-          // : `${craftingItem.name} fabricado y equipado en el Espacio de Domesticación.`
+          ? `${craftingItem.name} fabricado. Reemplazaste ${replacedTool.name}.`
+          : `${craftingItem.name} fabricado y equipado en el Espacio de Domesticación.`
       };
     }
 

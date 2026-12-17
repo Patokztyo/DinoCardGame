@@ -43,9 +43,29 @@ const resourceNames = [
     "Huevo"
 ];
 
+// Criaturas que NO pueden aparecer en un mazo procedural
+const BANNED_CREATURES = new Set([
+    "Gigantophis Enroscado",
+    "Compsognathus",
+    "Gallimimus",
+    "Dunkleosteus",
+    "Plesiosaurus",
+    "Moschops",
+]);
+
 const MAX_ATTEMPTS = 5000;
 
-export function generateDeck(creatures) {
+export function generateDeck(allCreatures) {
+    // Quitar las criaturas prohibidas antes de hacer cualquier otra cosa.
+    const creatures = allCreatures.filter(
+        creature => !BANNED_CREATURES.has(creature.name)
+    );
+
+    for (const name of BANNED_CREATURES) {
+        if (!allCreatures.some(creature => creature.name === name)) {
+            console.warn(`BANNED_CREATURES: no existe ninguna criatura llamada "${name}".`);
+        }
+    }
 
     // Comprobar que existan criaturas productoras de todos los recursos.
     for (let i = 0; i < resourceNames.length; i++) {

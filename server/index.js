@@ -101,15 +101,25 @@ function startGame(room) {
     }
 }
 
-function leaveRoom(socket) {
+function leaveRoom(socket, { close = false } = {}) {
 
-    const result = rooms.leave(socket.id);
+    const result = rooms.leave(socket.id, { close });
 
     if (!result) {
         return;
     }
 
     socket.leave(result.room.code);
+
+    // Partida en curso: el asiento queda libre y el rival espera con el código.
+    if (result.vacated) {
+
+        for (const other of result.others) {
+            io.to(other.id).emit("game:opponentLeft", { code: result.room.code });
+        }
+
+        return;
+    }
 
     // El invitado salió del lobby: el anfitrión sigue en su sala.
     if (!result.closed) {
@@ -154,13 +164,33 @@ io.on("connection", (socket) => {
         const result = rooms.joinRoom(socket.id, payload?.code, cleanName(payload?.name));
 
         if (!result.ok) {
-            registerFailure(socket.id);
+
+            if (result.error !== "FULL") {
+                registerFailure(socket.id);
+            }
+
             reply({ ok: false, error: result.error });
             return;
         }
 
         socket.join(result.room.code);
         reply({ ok: true, code: result.room.code });
+
+        // Reconexión: la partida ya empezó. Recibe todo lo ocurrido para reconstruirla.
+        if (result.rejoined) {
+
+            const room = result.room;
+
+            room.game.replacePlayer(result.seat, socket.id);
+
+            socket.emit("game:start", {
+                ...room.game.resumePayload(socket.id),
+                roomCode: room.code,
+                playerNames: room.players.map(other => other.name)
+            });
+
+            return;
+        }
 
         sendLobby(result.room);
     });
@@ -195,19 +225,39 @@ io.on("connection", (socket) => {
         startGame(result.room);
     });
 
-    // Cada jugador avisa cuando terminó de cargar la partida.
     socket.on("game:loaded", () => {
 
         const room = rooms.getRoom(rooms.codeOf(socket.id));
 
-        if (room?.game?.markLoaded(socket.id)) {
+        if (!room?.game) {
+            return;
+        }
+
+        const outcome = room.game.markLoaded(socket.id);
+
+        // Reconexión: solo entra este jugador y el rival ya puede seguir.
+        if (outcome === "resumed") {
+
+            socket.emit("game:begin");
+
+            for (const other of room.players) {
+                if (other.id && other.id !== socket.id) {
+                    io.to(other.id).emit("game:opponentRejoined");
+                }
+            }
+
+            return;
+        }
+
+        if (outcome === true) {
             for (const player of room.players) {
-                io.to(player.id).emit("game:begin");
+                if (player.id) {
+                    io.to(player.id).emit("game:begin");
+                }
             }
         }
     });
 
-    // Una acción del jugador activo: se valida y se reenvía al rival.
     socket.on("game:action", (message) => {
 
         const room = rooms.getRoom(rooms.codeOf(socket.id));
@@ -223,14 +273,15 @@ io.on("connection", (socket) => {
             return;
         }
 
-        const rival = room.players.find(player => player.id !== socket.id);
+        // Con un asiento libre no hay a quién reenviarla: queda en el historial.
+        const rival = room.players.find(player => player.id && player.id !== socket.id);
 
         if (rival) {
             io.to(rival.id).emit("game:action", verdict.relay);
         }
     });
 
-    socket.on("room:leave", () => leaveRoom(socket));
+    socket.on("room:leave", (payload) => leaveRoom(socket, { close: payload?.close === true }));
 
     socket.on("disconnect", () => {
         leaveRoom(socket);
@@ -243,7 +294,9 @@ setInterval(() => {
 
     for (const room of rooms.sweep()) {
         for (const player of room.players) {
-            io.to(player.id).emit("room:expired");
+            if (player.id) {
+                io.to(player.id).emit("room:expired");
+            }
         }
     }
 }, 60_000).unref();

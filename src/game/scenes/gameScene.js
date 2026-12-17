@@ -9,7 +9,7 @@ import {
 import { hasAbilityTemplate } from "../abilities.js";
 import { getDietFoodText, getFeedingCost, getToolAmmo } from "../taming.js";
 import { applyAction, stateChecksum, stateSummary, locateCreature } from "../actions.js";
-import { disconnectSocket } from "../network.js";
+import { disconnectSocket, request } from "../network.js";
 
 // Recursos que produce una carta, en el orden de creature.production.
 const PRODUCTION_RESOURCES = [
@@ -46,6 +46,9 @@ export class GameScene extends Phaser.Scene {
         this.processingRemote = false;
         this.combatAnimating = false;
         this.desynced = false;
+
+        this.rejoining = false;
+        this.pauseScreen = null;
     };
 
     preload() {
@@ -132,6 +135,11 @@ export class GameScene extends Phaser.Scene {
             this.gameState.players.forEach((player, index) => {
                 player.name = this.playerNames[index];
             });
+
+            // Reconexión: se reproduce en silencio todo lo que ya ocurrió.
+            if (this.online?.log?.length) {
+                this.replayLog(this.online.log);
+            }
 
             // 2. Obtener referencias a los jugadores.
             this.player1 = this.gameState.players[0];
@@ -235,6 +243,7 @@ export class GameScene extends Phaser.Scene {
         }
 
         return this.online.begun &&
+            !this.online.pause &&
             !this.combatAnimating &&
             !this.gameState.gameOver &&
             this.isMyTurn();
@@ -276,8 +285,80 @@ export class GameScene extends Phaser.Scene {
                 this.showFloatingMessage("El servidor rechazó la acción.", "#ff7777");
             },
 
-            "room:opponentLeft": () => this.showOnlineNotice("Tu rival abandonó la partida."),
-            "disconnect": () => this.showOnlineNotice("Se perdió la conexión con el servidor.")
+            // Reconexión: el servidor reenvía la partida con su historial.
+            "game:start": (data) => {
+                this.scene.restart({
+                    playerNames: data.playerNames,
+                    online: {
+                        socket,
+                        seed: data.seed,
+                        firstPlayerIndex: data.firstPlayerIndex,
+                        decks: data.decks,
+                        myIndex: data.youIndex,
+                        roomCode: data.roomCode,
+                        log: data.log ?? []
+                    }
+                });
+            },
+
+            // El rival se fue o se cayó: pausa y código para que vuelva (o entre otro).
+            "game:opponentLeft": ({ code }) => {
+
+                if (this.gameState.gameOver) {
+                    return;
+                }
+
+                this.setPause({
+                    kind: "opponentGone",
+                    title: "Tu rival abandonó la partida o perdió la conexión",
+                    text: "Tú o cualquier otra persona pueden ocupar su lugar con este código:\nONLINE → UNIRSE A UNA SALA.",
+                    code
+                });
+            },
+
+            "game:opponentRejoined": () => {
+
+                if (this.online.pause?.kind === "opponentGone") {
+                    this.setPause(null);
+                    this.showFloatingMessage("¡Tu rival volvió a la partida!", "#7CFC90");
+                }
+            },
+
+            // Solo ocurre cuando el rival cierra la sala (por ejemplo, al terminar la partida).
+            "room:opponentLeft": () => {
+
+                if (!this.gameState.gameOver) {
+                    this.setPause({ kind: "closed", title: "Tu rival abandonó la partida." });
+                }
+            },
+
+            "room:expired": () => this.setPause({
+                kind: "closed",
+                title: "La sala caducó",
+                text: "Nadie ocupó el asiento a tiempo."
+            }),
+
+            // Mi propia conexión: se reintenta sola al volver.
+            "disconnect": () => {
+
+                if (this.gameState?.gameOver || this.online.leaving) {
+                    return;
+                }
+
+                this.setPause({
+                    kind: "lost",
+                    title: "Se perdió la conexión con el servidor",
+                    text: "Intentando reconectar...",
+                    code: this.online.roomCode
+                });
+            },
+
+            "connect": () => {
+
+                if (this.online.pause?.kind === "lost") {
+                    this.rejoin();
+                }
+            }
         };
 
         for (const [event, handler] of Object.entries(this.onlineHandlers)) {
@@ -420,47 +501,234 @@ export class GameScene extends Phaser.Scene {
         ).setOrigin(0.5, 0).setDepth(6500);
     }
 
-    // Pantalla final cuando el rival se va o se cae la conexión.
-    showOnlineNotice(text) {
+    // Reproduce las acciones ya ocurridas, sin animaciones ni envío por la red.
+    replayLog(log) {
 
-        if (this.gameState?.gameOver || this.onlineNotice) {
+        let mismatch = false;
+
+        for (const [index, entry] of log.entries()) {
+
+            const { ok } = applyAction(this.gameState, entry.action);
+
+            if (!ok) {
+                console.error(`Reconexión: la acción ${index + 1} no se pudo aplicar.`, entry.action);
+                this.desynced = true;
+                break;
+            }
+
+            if (entry.hash && entry.hash !== stateChecksum(this.gameState) && !mismatch) {
+                console.error(`Reconexión: el estado no coincide en la acción ${index + 1}.`);
+                mismatch = true;
+                this.desynced = true;
+            }
+        }
+
+        // Datos que solo servían para animar turnos que ya pasaron.
+        for (const player of this.gameState.players) {
+            player.drawnThisTurn = [];
+        }
+
+        this.gameState.reveal = null;
+    }
+
+    // Pantalla que detiene la partida online.
+    // pause = null | { kind: "opponentGone" | "lost" | "closed", title, text?, code? }
+    setPause(pause) {
+        this.online.pause = pause;
+        this.drawPauseScreen();
+    }
+
+    drawPauseScreen() {
+
+        this.pauseScreen?.destroy();
+        this.pauseScreen = null;
+
+        const pause = this.online?.pause;
+
+        if (!pause || this.gameState?.gameOver) {
             return;
         }
 
-        this.onlineNotice = true;
-
         const screen = this.add.container(0, 0).setDepth(6000);
+        this.pauseScreen = screen;
 
-        const overlay = this.add.rectangle(800, 450, 1600, 900, 0x000000, 0.85).setInteractive();
+        screen.add(this.add.rectangle(800, 450, 1600, 900, 0x000000, 0.88).setInteractive());
 
-        const title = this.add.text(800, 400, text, {
+        screen.add(this.add.text(800, 210, pause.title, {
             fontSize: "34px",
             color: "#facc15",
-            fontStyle: "bold"
+            fontStyle: "bold",
+            align: "center",
+            wordWrap: { width: 1100 }
+        }).setOrigin(0.5));
+
+        if (pause.text) {
+            screen.add(this.add.text(800, 275, pause.text, {
+                fontSize: "18px",
+                color: "#cbd5e1",
+                align: "center",
+                wordWrap: { width: 900 }
+            }).setOrigin(0.5));
+        }
+
+        if (pause.code) {
+
+            screen.add(this.add.text(800, 355, "CÓDIGO DE LA SALA", {
+                fontSize: "14px",
+                color: "#94a3b8",
+                fontStyle: "bold"
+            }).setOrigin(0.5));
+
+            screen.add(this.add.text(800, 435, pause.code, {
+                fontSize: "96px",
+                color: "#7CFC90",
+                fontStyle: "bold"
+            }).setOrigin(0.5));
+        }
+
+        const feedback = this.add.text(800, 790, "", {
+            fontSize: "14px",
+            color: "#7CFC90"
         }).setOrigin(0.5);
 
-        const button = this.add.rectangle(800, 500, 280, 50, 0x343b4c)
-            .setStrokeStyle(2, 0x78839c)
-            .setInteractive({ useHandCursor: true });
+        screen.add(feedback);
 
-        const label = this.add.text(800, 500, "MENÚ PRINCIPAL", {
-            fontSize: "18px",
-            color: "#ffffff",
-            fontStyle: "bold"
-        }).setOrigin(0.5);
+        const addButton = (y, label, action) => {
 
-        button.on("pointerdown", () => {
-            disconnectSocket();
-            this.scene.start("MenuScene");
-        });
+            const button = this.add.rectangle(800, y, 300, 50, 0x343b4c)
+                .setStrokeStyle(2, 0x78839c)
+                .setInteractive({ useHandCursor: true });
 
-        screen.add([overlay, title, button, label]);
+            const text = this.add.text(800, y, label, {
+                fontSize: "18px",
+                color: "#ffffff",
+                fontStyle: "bold"
+            }).setOrigin(0.5);
+
+            button.on("pointerover", () => button.setFillStyle(0x4a5368));
+            button.on("pointerout", () => button.setFillStyle(0x343b4c));
+            button.on("pointerdown", action);
+
+            screen.add([button, text]);
+        };
+
+        let y = 560;
+
+        if (pause.code) {
+
+            addButton(y, "COPIAR CÓDIGO", async () => {
+
+                try {
+                    await navigator.clipboard.writeText(pause.code);
+                    feedback.setText("Código copiado.").setColor("#7CFC90");
+                } catch {
+                    feedback.setText("No se pudo copiar. Escríbelo a mano.").setColor("#facc15");
+                }
+            });
+
+            y += 70;
+        }
+
+        if (pause.kind === "lost") {
+
+            addButton(y, "REINTENTAR", () => {
+
+                if (this.online.socket.connected) {
+                    this.rejoin();
+                } else {
+                    this.online.socket.connect();
+                }
+            });
+
+            y += 70;
+        }
+
+        addButton(y, "MENÚ PRINCIPAL", () => this.leaveOnline());
+    }
+
+    // Vuelve a entrar a mi asiento con el código de la sala.
+    async rejoin() {
+
+        if (this.rejoining || !this.online?.roomCode) {
+            return;
+        }
+
+        this.rejoining = true;
+
+        const socket = this.online.socket;
+        const name = this.playerNames[this.online.myIndex];
+
+        try {
+
+            for (let attempt = 0; attempt < 15; attempt++) {
+
+                // Si se vuelve a caer, el siguiente "connect" lo intenta de nuevo.
+                if (!this.sys.isActive() || !socket.connected) {
+                    return;
+                }
+
+                const result = await request(socket, "room:join", { code: this.online.roomCode, name });
+
+                // Si salió bien, el servidor envía "game:start" y la escena se reinicia.
+                if (result.ok) {
+                    return;
+                }
+
+                if (result.error !== "FULL" && result.error !== "TIMEOUT") {
+
+                    this.setPause({
+                        kind: "closed",
+                        title: "No se pudo volver a la partida",
+                        text: result.error === "NOT_FOUND"
+                            ? "La sala ya no existe."
+                            : "El servidor respondió: " + result.error
+                    });
+
+                    return;
+                }
+
+                // Mi asiento puede seguir ocupado unos segundos por la conexión anterior.
+                await new Promise(resolve => setTimeout(resolve, 3000));
+            }
+
+            this.setPause({
+                kind: "lost",
+                title: "No se pudo reconectar",
+                text: "Pulsa REINTENTAR o vuelve a entrar con el código desde el menú.",
+                code: this.online.roomCode
+            });
+
+        } finally {
+            this.rejoining = false;
+        }
+    }
+
+    // Salir de la partida online y cerrar la sala.
+    leaveOnline() {
+
+        this.online.leaving = true;
+        this.online.socket.emit("room:leave", { close: true });
+
+        disconnectSocket();
+        this.scene.start("MenuScene");
     }
 
     getPlayerName(player) {
         return player.name ?? `Jugador ${player.id}`;
     }
 
+        // Reduce el tamaño de la fuente hasta que el texto quepa en maxWidth.
+    fitText(text, maxWidth, minSize = 10) {
+
+        let size = parseInt(text.style.fontSize, 10);
+
+        while (text.width > maxWidth && size > minSize) {
+            size--;
+            text.setFontSize(size);
+        }
+
+        return text;
+    }
 
     drawCreatureCard(creature, x, y) {
         const width = 215;
@@ -494,22 +762,23 @@ export class GameScene extends Phaser.Scene {
 
         // Nombre.
         const nameText = this.add.text(
-            x, y - 135,
+            x, y - 133,
             creature.name,
             {
                 fontSize: "22px",
                 color: "#ffffff",
                 fontStyle: "bold",
-                align: "center",
-                wordWrap: { width: width - 16 }
+                align: "center"
             }
         ).setOrigin(0.5);
 
+        this.fitText(nameText, width - 16);
+
         const cardTypeText = this.add.text(
-            x, y - 116,
+            x, y - 114,
             "Criatura - " + creature.family,
             {
-                fontSize: "12px",
+                fontSize: "11px",
                 color: "#ffffff",
                 fontStyle: "bold",
                 align: "center",
@@ -672,7 +941,7 @@ export class GameScene extends Phaser.Scene {
             x, y + 68,
             ability,
             {
-                fontSize: "11px",
+                fontSize: "10px",
                 color: "#ffffff",
                 align: "center",
                 wordWrap: { width: width - 25 }
@@ -2121,12 +2390,12 @@ export class GameScene extends Phaser.Scene {
             0x202634
         ).setStrokeStyle(2, 0x78839c);
 
-        this.add.text(230, 405, this.getPlayerName(this.player2), {
+        this.add.text(220, 405, this.getPlayerName(this.player2), {
             fontSize: "12px",
             color: "#cbd5e1"
         }).setOrigin(0, 0.5);
 
-        this.add.text(230, 495, this.getPlayerName(this.player1), {
+        this.add.text(220, 495, this.getPlayerName(this.player1), {
             fontSize: "12px",
             color: "#cbd5e1"
         }).setOrigin(0, 0.5);
@@ -2660,12 +2929,13 @@ export class GameScene extends Phaser.Scene {
         }).setOrigin(0.5);
 
         this.drawDesyncWarning();
+        this.drawPauseScreen();
         this.drawWaitingTurnNotice();
     }
 
     // Eliminar todos los elementos visuales para volver a dibujarlos.
     clearBoard() {
-
+        this.closeAllPopups();
         this.tweens.killAll();
         this.time.removeAllEvents();
         this.recraftButton = null;
@@ -2708,6 +2978,29 @@ export class GameScene extends Phaser.Scene {
         this.activeMarkers = null;
         this.draggedCard = null;
         this.dropZones = null;
+    }
+
+    // Cierra todas las ventanas abiertas (Fabricación, Mazo, Cementerio, vista ampliada...).
+    closeAllPopups() {
+
+        // Mazo / Cementerio: también quita su máscara y sus listeners.
+        this.closeDeckPopup?.();
+
+        for (const key of ["craftingPopup", "craftConfirm", "toolReplacementPopup", "resourcesPopup"]) {
+
+            if (this[key]?.active) {
+                this[key].destroy();
+            }
+
+            this[key] = null;
+        }
+
+        this.craftingFeedback = null;
+        this.craftReplacement = null;
+        this.refreshCraftingToolbelt = null;
+
+        this.hideCardPreview();
+        this.cancelSacrificeMode();
     }
 
     // Pantalla para pasar el dispositivo sin revelar la mano.
@@ -3132,10 +3425,10 @@ export class GameScene extends Phaser.Scene {
             this.floatingMessage.destroy();
         }
 
-        const message = this.add.text(800, 700, text, {
-            fontSize: "16px",
+        const message = this.add.text(800, 450, text, {
+            fontSize: "12px",
             color,
-            backgroundColor: "#171923",
+            // backgroundColor: "#171923",
             padding: { x: 10, y: 6 }
         }).setOrigin(0.5).setDepth(200);
 
@@ -3144,9 +3437,9 @@ export class GameScene extends Phaser.Scene {
         this.tweens.add({
             targets: message,
             alpha: 0,
-            y: 680,
-            delay: 1200,
-            duration: 500,
+            y: 460,
+            delay: 600,
+            duration: 750,
             onComplete: () => message.destroy()
         });
     }
@@ -3531,16 +3824,7 @@ export class GameScene extends Phaser.Scene {
         this.cancelSacrificeMode();
 
         // Cerrar ventanas que dependen del jugador activo.
-        if (this.toolReplacementPopup) {
-            this.toolReplacementPopup.destroy();
-            this.toolReplacementPopup = null;
-        }
-
-        if (this.craftingPopup) {
-            this.craftingPopup.destroy();
-            this.craftingPopup = null;
-            this.craftingFeedback = null;
-        }
+        this.closeAllPopups();
 
         this.clearHandSelection();
         this.hideCardPreview();
@@ -3784,7 +4068,8 @@ export class GameScene extends Phaser.Scene {
                         from: { creature: counter.defender },
                         to: { creature: counter.target },
                         damage: counter.damage,
-                        owner: byId(counter.defenderPlayer)
+                        owner: byId(counter.defenderPlayer),
+                        isCounter: true
                     });
                 }
             }
@@ -4010,6 +4295,39 @@ export class GameScene extends Phaser.Scene {
         const healthShown = new Map(snapshot.playerHealth);
         const playedOverflows = new Set();
 
+        // Habilidades "al golpear / al ser golpeado" ya mostradas.
+        const shownHitAbilities = new Set();
+
+        // ¿Este golpe fue el que activó esta habilidad? Se compara la pareja exacta.
+        const hitActivated = (ability, hit) => {
+
+            if (!hit.isAttack && !hit.isCounter) {
+                return false;
+            }
+
+            const striker = hit.from.creature;
+            const struck = hit.to.creature ?? hit.to.player;
+
+            if (ability.trigger === "onHit") {
+
+                // Estado: source = quien golpea, creature = quien lo recibe.
+                // Producción o mejora: creature = quien golpea, victim = a quien golpea.
+                const isStatus = ability.type === "status";
+                const carrier = isStatus ? ability.source : ability.creature;
+                const victim = isStatus ? ability.creature : ability.victim;
+
+                return carrier === striker &&
+                    (victim === undefined || victim === struck || victim === carrier);
+            }
+
+            if (ability.trigger === "onHitBy") {
+                // source = quien fue golpeada; creature = el agresor que recibe el estado.
+                return ability.source === struck && ability.creature === striker;
+            }
+
+            return false;
+        };
+
         // 2. Los enfrentamientos, uno por uno.
         for (let i = 0; i < events.length; i++) {
 
@@ -4028,13 +4346,23 @@ export class GameScene extends Phaser.Scene {
 
             await this.playCombatEvent(event, snapshot, healthShown);
 
-            // Habilidades "al golpear" de los atacantes de este enfrentamiento.
+            // Habilidades "al golpear" y "al ser golpeado" activadas por los golpes
+            // de este enfrentamiento (contraataques incluidos).
             for (const ability of (result.abilityEvents ?? [])) {
 
-                const isHit = ability.trigger === "onHit" &&
-                    event.hits.some(h => h.isAttack && h.from.creature === ability.creature);
+                if (shownHitAbilities.has(ability)) {
+                    continue;
+                }
 
-                if (isHit) {
+                if (!event.hits.some(hit => hitActivated(ability, hit))) {
+                    continue;
+                }
+
+                shownHitAbilities.add(ability);
+
+                if (ability.type === "status") {
+                    this.showStatusEvent(ability, snapshot);
+                } else {
                     this.showAbilityEvent(ability, snapshot);
                 }
             }
@@ -4042,18 +4370,20 @@ export class GameScene extends Phaser.Scene {
             // Estados aplicados por los golpes de este enfrentamiento.
             for (const ability of (result.abilityEvents ?? [])) {
 
-                if (ability.type !== "status") {
+                if (shownHitAbilities.has(ability)) {
                     continue;
                 }
 
-                const fromHit = ability.trigger === "onHit" &&
-                    event.hits.some(h => h.isAttack && h.from.creature === ability.source);
+                if (!event.hits.some(hit => hitActivated(ability, hit))) {
+                    continue;
+                }
 
-                const fromBeingHit = ability.trigger === "onHitBy" &&
-                    event.hits.some(h => h.isAttack && h.to.creature === ability.source);
+                shownHitAbilities.add(ability);
 
-                if (fromHit || fromBeingHit) {
+                if (ability.type === "status") {
                     this.showStatusEvent(ability, snapshot);
+                } else {
+                    this.showAbilityEvent(ability, snapshot);
                 }
             }
 
@@ -4584,6 +4914,7 @@ export class GameScene extends Phaser.Scene {
 
     // Capa que bloquea el tablero y permite omitir las animaciones.
     beginAnimationLayer() {
+        this.closeAllPopups();
 
         // Durante las animaciones el aviso estorba.
         this.waitingTurnText?.setVisible(false);
@@ -5813,10 +6144,7 @@ export class GameScene extends Phaser.Scene {
                 {
                     label: "MENÚ PRINCIPAL",
                     y: 520,
-                    action: () => {
-                        disconnectSocket();
-                        this.scene.start("MenuScene");
-                    }
+                    action: () => this.leaveOnline()
                 }
             ]
             : [
@@ -6239,9 +6567,7 @@ export class GameScene extends Phaser.Scene {
             : "CEMENTERIO";
 
         // Cerrar la ventana anterior, si existe.
-        if (this.deckPopup) {
-            this.deckPopup.destroy();
-        }
+        this.closeDeckPopup?.();
 
         const popup = this.add.container(0, 0);
         this.deckPopup = popup;
@@ -6329,10 +6655,14 @@ export class GameScene extends Phaser.Scene {
             return sortedCards;
         };
 
+        // Posición de cada carta dibujada (para saber sobre cuál se hizo clic derecho).
+        const cardRects = [];
+
         // Dibujar las cartas según el orden seleccionado.
         const renderCards = () => {
             // Eliminar las cartas anteriores.
             cardsContainer.removeAll(true);
+            cardRects.length = 0;
 
             const sortedCards = getSortedCards();
 
@@ -6345,6 +6675,8 @@ export class GameScene extends Phaser.Scene {
 
                 const x = startX + column * (cardWidth + horizontalGap);
                 const y = startY + row * (cardHeight + verticalGap);
+
+                cardRects.push({ creature, x, y });
 
                 const card = this.drawCreatureCard(creature, x, y);
 
@@ -6408,6 +6740,23 @@ export class GameScene extends Phaser.Scene {
         ).setInteractive();
 
         popup.add(scrollArea);
+
+        // Clic derecho sobre una carta: vista ampliada.
+        scrollArea.on("pointerdown", (pointer) => {
+
+            if (!pointer.rightButtonDown()) {
+                return;
+            }
+
+            const hit = cardRects.find(rect =>
+                Math.abs(pointer.x - rect.x) <= cardWidth / 2 &&
+                Math.abs(pointer.y + scrollY - rect.y) <= cardHeight / 2
+            );
+
+            if (hit) {
+                this.showCardPreview(hit.creature, "creature");
+            }
+        });
 
         // Barra de desplazamiento.
         const scrollbarX = 1565;
@@ -6631,15 +6980,22 @@ export class GameScene extends Phaser.Scene {
             "Botón Cerrar"
         ).setDisplaySize(140, 50).setInteractive({ useHandCursor: true });
 
-                closeButton.on("pointerdown", () => {
+        const closePopup = () => {
             this.input.off("pointermove", onScrollbarPointerMove);
             this.input.off("pointerup", stopScrollbarDrag);
             this.input.off("pointerupoutside", stopScrollbarDrag);
 
             popup.destroy();
             maskShape.destroy();
-            this.deckPopup = null;
-        });
+
+            if (this.deckPopup === popup) {
+                this.deckPopup = null;
+                this.closeDeckPopup = null;
+            }
+        };
+
+        this.closeDeckPopup = closePopup;
+        closeButton.on("pointerdown", closePopup);
 
         popup.add(closeButton);
     }

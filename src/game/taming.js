@@ -109,7 +109,7 @@ export function applyTorpor(player, creature) {
     if (torporPerUse <= 0) {
         return {
             success: false,
-            // message: `${tool.name} no puede dormir criaturas.`
+            message: `${tool.name} no puede dormir criaturas.`
         };
     }
 

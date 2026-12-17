@@ -1079,6 +1079,12 @@ function planAttacks(gameState) {
 
                     if (counterDamage > 0) {
 
+                        // Salud que realmente pierde (no más de la que le queda).
+                        const counterRemoved = Math.max(
+                            0,
+                            Math.min(counterDamage, projectedHealth.get(attackingCreature) ?? baseHealth(attackingCreature))
+                        );
+
                         creatureDamage.set(
                             attackingCreature,
                             (creatureDamage.get(attackingCreature) || 0) + counterDamage
@@ -1091,7 +1097,8 @@ function planAttacks(gameState) {
                             defenderPlayer: defender.id,
                             target: attackingCreature,
                             targetPlayer: attacker.id,
-                            damage: counterDamage
+                            damage: counterDamage,
+                            healthRemoved: counterRemoved
                         });
 
                         hits.push({
@@ -1469,6 +1476,27 @@ export function resolveBattlefieldCombat(gameState) {
                 attacker: attack.attacker
             }));
         }
+    }
+
+    // Los contraataques de la Zona de Producción también son golpes.
+    for (const counter of counterattacks) {
+
+        const counterOwner = counter.defenderPlayer === player1.id ? player1 : player2;
+        const struckOwner = counterOwner === player1 ? player2 : player1;
+
+        abilityEvents.push(...triggerAbilities(counter.defender, "onHit", {
+            gameState,
+            owner: counterOwner,
+            victim: counter.target,
+            damage: counter.damage,
+            healthRemoved: counter.healthRemoved
+        }));
+
+        abilityEvents.push(...triggerAbilities(counter.target, "onHitBy", {
+            gameState,
+            owner: struckOwner,
+            attacker: counter.defender
+        }));
     }
 
     // Salud antes del daño, para saber quién dio el golpe final.
