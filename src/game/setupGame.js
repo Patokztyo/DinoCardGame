@@ -2196,6 +2196,7 @@ function sendToGraveyard(player, card) {
 
     card.bonuses = null;
     card.deathPrevented = false;
+    card.transformed = false;
     card.productionTicks = 0;
     clearStatuses(card);
 

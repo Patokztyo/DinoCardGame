@@ -1261,6 +1261,86 @@ function randomEnemyStatusBeforeAttackTemplate() {
     };
 }
 
+// Cambia la FORMA de una criatura (nombre, Dieta, Hábitat, Producción, Habilidad...).
+// Se conserva todo lo demás: espacio, Ataque/Salud actuales, base, bonos y estados.
+export function transformCreature(creature, form) {
+
+    creature.name = form.name;
+    creature.rarity = form.rarity;
+    creature.type = form.type;
+    creature.habitat = form.habitat;
+    creature.diet = form.diet;
+    creature.torpor = form.torpor;
+    creature.production = [...form.production];
+    creature.abilityText = form.abilityText;
+    creature.abilityID = form.abilityID;
+
+    if (form.family !== undefined) {
+        creature.family = form.family;
+    }
+
+    creature.productionTicks = 0;   // el contador era de la habilidad anterior
+    creature.transformed = true;    // lo leen las habilidades "mientras está Transformado"
+}
+
+// EVENTO: se transforma en otra criatura.
+// params: { into: "Nombre exacto en el CSV", condition? }
+function transformTemplate(trigger) {
+    return {
+        trigger,
+
+        run(ctx, params) {
+
+            const { gameState, owner, creature } = ctx;
+
+            if (Number(creature.health) <= 0 || !conditionMet(params.condition, ctx)) {
+                return null;
+            }
+
+            const form = gameState?.creatures.find(card => card.name === params.into);
+
+            if (!form) {
+                console.warn(`transform: no existe la criatura "${params.into}" en el CSV.`);
+                return null;
+            }
+
+            if(!canAct(creature)) {
+                return null;
+            }
+
+            transformCreature(creature, form);
+
+            // Las auras se recalculan con la habilidad nueva. Se etiquetan "transform"
+            // para que la interfaz las muestre justo después del cambio.
+            const auraEvents = refreshAuras(owner, creature)
+                .map(event => ({ ...event, trigger: "transform", cause: creature }));
+
+            return [
+                { type: "transform", trigger, playerId: owner.id, creature, form },
+                ...auraEvents
+            ];
+        }
+    };
+}
+
+// AURA PROPIA (ID 81 y 82): solo mientras la carta esté Transformada.
+// La bandera "transformed" la pone transformCreature y se quita al ir al Cementerio.
+// params: { attack?, health? }
+function transformedAuraTemplate() {
+    return {
+        trigger: null,
+
+        aura({ creature, target }, params) {
+
+            if (target !== creature || !creature.transformed) {
+                return null;
+            }
+
+            return { attack: params.attack ?? 0, health: params.health ?? 0 };
+        }
+    };
+}
+
 const TEMPLATES = {
     productionOnKill:   productionTemplate("onKill"),
     productionOnHit:    productionTemplate("onHit"),
@@ -1306,6 +1386,8 @@ const TEMPLATES = {
     redrawHand: sacrificeAllyTemplate(),
     peekDeck:   sacrificeAllyTemplate(),
     partnerAura: partnerAuraTemplate(),
+    transformOnCombatStart: transformTemplate("onCombatStart"),
+    transformedAura:        transformedAuraTemplate(),
 };
 
 // ---------------------------------------------------------
@@ -1371,7 +1453,7 @@ const CREATURE_ABILITIES = {
   55: [{ template: "boostOnEnterBoard", params: { targets: "allies", targetZone: "any", targetType: "Aéreo", stats: { attack: 2 } } }],
   56: [{ template: "damageDealt",  params: { percent: 250, condition: "isAquatic" } }],
   57: [{ template: "statusOnHit", params: { status: "poison", amount: 3, bonus: { condition: "isTerrestrial", multiplier: 2 } } }],
-  58: [{ template: "allyAura", params: { zone: "battlefield", targets: ["Utahraptor", "Microraptor", "Oviraptor", "Gigantoraptor"], attack: 2, health: 2 } }],
+  58: [{ template: "allyAura", params: { zone: "battlefield", targets: ["Utahraptor", "Microraptor", "Oviraptor", "Gigantoraptor", "Megaraptor"], attack: 2, health: 2 } }],
   59: [{ template: "allyAura", params: { zone: "battlefield", targets: ["Ichthyosaurus"], attack: 3, health: 3 } }],
   60: [{ template: "laneSwap", params: { enemy: true } }],
   61: [{ template: "laneSwap", params: { ally: true } }],
@@ -1400,6 +1482,15 @@ const CREATURE_ABILITIES = {
         { template: "statusOnHit", params: { status: "poison", amount: 2 } }
   ],
   80: [{ template: "stunRandomBeforeAttack", params: { zone: "battlefield", condition: "oddRound" } }],
+  81: [
+        { template: "transformedAura", params: { attack: 3 } },
+        { template: "transformOnCombatStart", params: { into: "Gigantophis Enroscado", condition: "evenRound" } }
+  ],
+  82: [
+        { template: "transformedAura", params: { health: 3 } },
+        { template: "transformOnCombatStart", params: { into: "Gigantophis", condition: "oddRound" } }
+  ],
+
 
   //Ejemplos de Status
   //  99: [{ template: "statusOnHit", params: { status: "burn", amount: 3 } }],   // "Aplica 3 Quemadura al objetivo"

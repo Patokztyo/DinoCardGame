@@ -4228,6 +4228,7 @@ export class GameScene extends Phaser.Scene {
 
         // await this.showBanner("¡COMBATE!");
 
+        await this.playTransformEvents(result.abilityEvents ?? [], "onCombatStart", snapshot);
         await this.playCostAbilities(result.abilityEvents ?? [], "onCombatStart", snapshot);
         await this.playCostAbilities(result.abilityEvents ?? [], "onBeforeAttack", snapshot);
 
@@ -5633,6 +5634,74 @@ export class GameScene extends Phaser.Scene {
             duration: 600,
             onComplete: () => text.destroy()
         });
+    }
+
+        // Transformaciones: la carta se voltea y aparece con su nueva forma.
+    async playTransformEvents(events, trigger, snapshot) {
+
+        for (const event of events) {
+
+            if (this.skipCombat) {
+                break;
+            }
+
+            if (event.type !== "transform" || event.trigger !== trigger) {
+                continue;
+            }
+
+            await this.playTransform(event, snapshot);
+
+            // Cambios de aura que trae la nueva forma (+3 Ataque, +3 Salud...).
+            for (const stats of events) {
+                if (stats.type === "stats" && stats.trigger === "transform" && stats.cause === event.creature) {
+                    this.showStatsEvent(stats, snapshot);
+                }
+            }
+
+            await this.wait(600);
+        }
+    }
+
+    async playTransform(event, snapshot) {
+
+        const old = snapshot.cards.get(event.creature);
+        const base = snapshot.base.get(event.creature);
+
+        if (!old || !base) {
+            return;
+        }
+
+        const parent = old.parentContainer;
+
+        // 1. Voltear la carta vieja.
+        await this.tweenAsync({ targets: old, scaleX: 0, duration: 160 });
+
+        // 2. La carta ya está en su estado final (después del combate), así que la nueva
+        //    se dibuja con la forma nueva pero con los números que se veían hasta ahora.
+        const next = this.drawCreatureCard({
+            ...event.creature,
+            ...event.form,
+            attack: Number(old.attackText.text),
+            health: Number(old.healthText.text)
+        }, 0, 0);
+
+        next.setScale(base.scale)
+            .setPosition(old.x, old.y)
+            .setRotation(old.rotation);
+
+        next.creatureRef = event.creature;
+        next.scaleX = 0;
+
+        parent?.add(next);
+        old.destroy();
+
+        // Las siguientes animaciones usan la carta nueva.
+        snapshot.cards.set(event.creature, next);
+
+        this.spawnImpactSpark(base.x, base.y);
+
+        // 3. Mostrar la forma nueva.
+        await this.tweenAsync({ targets: next, scaleX: base.scale, duration: 160 });
     }
 
     // Habilidades con o sin costo: primero se ve el gasto (si lo hay) y después las mejoras.

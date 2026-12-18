@@ -80,5 +80,5 @@ Cryolophosaurus,4,1,7,7,125,Dinosaurio,Terrestre,Tundra,,,2,,1,,3,,"Al colocarse
 Thylacoleo,2,1,6,4,55,Mamífero,Terrestre,Secuoyas,,,3,,,,1,,"Aplica 2 [Quemadura] al objetivo, si es [Aéreo] también lo [Aturde].",78
 Arthropleura,3,2,8,2,90,Invertebrado,Terrestre,Pantano,,,,,1,1,1,,Aplica 2 [Quemadura] y 2 [Veneno] al objetivo.,79
 Purlovia,2,1,5,4,45,Sinápsido,Terrestre,Tundra,1,1,2,,,,,,Antes de atacar si es ronda impar [Aturde] a un objetivo aleatorio en el [Campo de Batalla].,80
-Gigantophis,4,3,6,8,130,Reptil,Terrestre,Jungla,,,3,,,,3,,"Mientras está [Transformado] en esta [Carta] aumenta +3 [Ataque]. Antes del combate, si es ronda par se [Transforma] en [Gigantophis Enroscado].",81
-Gigantophis Enroscado,4,3,8,6,130,Reptil,Terrestre,Jungla,,,,,1,,2,3,"Mientras está [Transformado] en esta [Carta] aumenta +5 [Salud]. Antes del combate, si es ronda impar se [Transforma] en [Gigantophis].",82
+Gigantophis,4,3,7,7,130,Reptil,Terrestre,Desierto,,,3,,,,3,,"Mientras está [Transformado] en esta [Carta] aumenta +3 [Ataque]. Antes del combate, si es ronda par se [Transforma] en [Gigantophis Enroscado].",81
+Gigantophis Enroscado,4,3,7,7,130,Reptil,Terrestre,Desierto,,,,,1,,2,3,"Mientras está [Transformado] en esta [Carta] aumenta +3 [Salud]. Antes del combate, si es ronda impar se [Transforma] en [Gigantophis].",82
