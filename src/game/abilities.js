@@ -1091,7 +1091,7 @@ function healthFromDamageTemplate() {
                 trigger: "onHit",
                 playerId: owner.id,
                 creature,
-                vvictim,
+                victim,
                 changes
             };
         }
