@@ -3,10 +3,12 @@ import { generateDeck, shuffle } from "./generateDeck";
 import { buildDeck } from "./decks";
 import { loadCreatures } from "./creatures/loadCreatures";
 import { loadCraftingData } from "./tools/loadCraftingData";
+import { loadUtilities } from "./utilities/loadUtilities.js";
 import { setupInitialToolbelt } from "./setupToolbelt";
 import { addResource } from "./resources";
 import { craftItem } from "./crafting";
 import { advanceTaming, clearTamingState } from "./taming";
+import { applyForm } from "./creatures/baseCreature.js";
 import {
     triggerAbilities, getAttackBonus, getHealthBonus, getProductionBonus,
     getDamageDealtPercent, getDamageTakenPercent, getAllyFlatReduction,
@@ -45,10 +47,11 @@ export async function gameStart({ seed = null, firstPlayerIndex: forcedFirst = n
     // 2. Cargar criaturas y objetos fabricables
     const creatures = await loadCreatures();
     const items = await loadCraftingData();
+    const utilities = await loadUtilities();
 
     // 3. Generar los mazos (cada jugador usa el que eligió; por defecto, el procedural)
     players.forEach((player, index) => {
-        player.deck = buildDeck(decks[index], creatures);
+        player.deck = buildDeck(decks[index], creatures, utilities);
 
         // Guardar una copia del mazo original
         player.originalDeck = [...player.deck];
@@ -71,6 +74,7 @@ export async function gameStart({ seed = null, firstPlayerIndex: forcedFirst = n
         players: players,
         creatures: creatures,
         items: items,
+        utilities: utilities,
 
         // Jugador que inició originalmente la partida
         firstPlayerIndex: firstPlayerIndex,
@@ -166,7 +170,7 @@ function drawOpeningHand(player) {
             drawCard(player);
         }
 
-        if (player.hand.some(creature => creature.rarity === 0)) {
+        if (player.hand.some(card => card.rarity === 0 && !card.isUtility)) {
             return;
         }
 
@@ -735,6 +739,11 @@ export function startTaming(gameState, handIndex) {
     }
 
     const creature = player.hand[handIndex];
+
+    if (creature.isUtility) {
+        return { success: false, message: "Las cartas de utilidad todavía no se pueden usar." };
+    }
+
     const result = advanceTaming(player, creature);
 
     // Sin herramienta válida: la carta se queda en la mano.
@@ -855,6 +864,10 @@ export function placeFirstCreature(gameState, handIndex, zone, slotIndex = null)
     }
 
     const creature = player.hand[handIndex];
+
+    if (creature.isUtility) {
+        return { success: false, message: "Las cartas de utilidad todavía no se pueden usar." };
+    }
 
     if (creature.rarity !== 0) {
         return {
@@ -2184,8 +2197,6 @@ export function craftPlayerItem(gameState, itemName, slotIndex = null) {
     return result;
 }
 
-// Enviar una carta al cementerio. Su dueño robará una
-// carta adicional en su siguiente turno.
 function sendToGraveyard(player, card) {
 
     // Vuelve a sus valores normales al salir del tablero.
@@ -2196,16 +2207,25 @@ function sendToGraveyard(player, card) {
 
     card.bonuses = null;
     card.deathPrevented = false;
-    card.transformed = false;
     card.productionTicks = 0;
+    card.transformed = false;
     clearStatuses(card);
 
     player.graveyard.push(card);
     player.extraDraws = (player.extraDraws ?? 0) + 1;
 
+    // Su habilidad "al retirarse" es la de la forma con la que murió.
+    const deathEvents = triggerAbilities(card, "onDeath", { owner: player });
+
+    // Hasta después de eso, vuelve a ser la carta original.
+    if (card.originalForm) {
+        applyForm(card, card.originalForm);
+        card.originalForm = null;
+    }
+
     return [
-        ...triggerAbilities(card, "onDeath", { owner: player }),
-        ...refreshAuras(player, card)   // a las aliadas se les quita el bono
+        ...deathEvents,
+        ...refreshAuras(player, card)
     ];
 }
 

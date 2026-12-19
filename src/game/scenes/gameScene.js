@@ -23,12 +23,39 @@ const PRODUCTION_RESOURCES = [
     ["egg", "Huevo"]
 ];
 
+// Los tres carriles: el Campo de Batalla y la Zona de Producción comparten
+// estas posiciones en X. La Zona de Producción mide 283 de ancho, así que con
+// 100 las cartas caben sin tocar el panel (hasta ~110 como máximo).
+const LANE_CENTER_X = 800;
+const LANE_SPACING = 100;
+
+// X de un carril, según su posición en pantalla (0, 1 o 2 de izquierda a derecha).
+const laneX = displaySlot => LANE_CENTER_X + (displaySlot - 1) * LANE_SPACING;
+
 // Imagen y color de cada estado alterado.
 const STATUS_VISUALS = {
     burn:   { image: "Quemadura",    label: "Quemadura", color: "#ff8a3d" },
     poison: { image: "Veneno",       label: "Veneno",    color: "#a3e635" },
     stun:   { image: "Aturdimiento", label: "Aturdido",  color: "#facc15" },
     freeze: { image: "Congelación",  label: "Congelado", color: "#7dd3fc" }
+};
+
+// Dónde está la ilustración de cada tipo de utilidad y cómo se acomoda en la carta
+//   cover:   cubre toda el área de la ilustración (recorta lo que sobre)
+//   contain: se ve completa dentro del área, sobre su propio fondo
+const UTILITY_ART = {
+    Terreno:    { folder: "powers",      ext: "jpg", fit: "cover" },
+    Evento:     { folder: "powers",      ext: "jpg", fit: "cover" },
+    Consumible: { folder: "consumables", ext: "png", fit: "contain", background: "Fondo Consumible" }
+};
+
+// Clave de textura con prefijo, para que un nombre igual al de una criatura
+// u objeto no choque con el suyo.
+const getUtilityImageKey = utility => `utility:${utility.name}`;
+
+const getUtilityImagePath = utility => {
+    const art = UTILITY_ART[utility.type];
+    return art ? `/assets/${art.folder}/${utility.name}.${art.ext}` : null;
 };
 
 export class GameScene extends Phaser.Scene {
@@ -85,6 +112,9 @@ export class GameScene extends Phaser.Scene {
         this.load.image("Salud", "/assets/attributes/Health.png");
         this.load.image("Ataque", "/assets/attributes/Damage.png");
         this.load.image("Dormir", "/assets/attributes/Torpor.png");
+        this.load.image("Duración", "/assets/attributes/Duration.png");
+        this.load.image("Combustible", "/assets/attributes/Gasoline.png");
+        this.load.image("Adrenalina", "/assets/attributes/Adrenaline.png");
         this.load.image("Terrestre", "/assets/types/Terrestre.png");
         this.load.image("Aéreo", "/assets/types/Aéreo.png");
         this.load.image("Acuático", "/assets/types/Acuático.png");
@@ -177,6 +207,19 @@ export class GameScene extends Phaser.Scene {
                         `/assets/tools/${item.name}.png`;
 
                     this.load.image(item.name, imagePath);
+                }
+            });
+
+            // 5b. Registrar imágenes de utilidades (Terreno, Evento, Consumible).
+            this.utilities = this.gameState.utilities ?? [];
+
+            this.utilities.forEach(utility => {
+
+                const key = getUtilityImageKey(utility);
+                const path = getUtilityImagePath(utility);
+
+                if (path && !this.textures.exists(key)) {
+                    this.load.image(key, path);
                 }
             });
 
@@ -1320,6 +1363,187 @@ export class GameScene extends Phaser.Scene {
         ]);
     }
 
+    drawUtilityCard(utility, x, y) {
+        const width = 215;
+        const height = 300;
+
+        const frameColors = {
+            0: 0xffffff, // Común
+            1: 0x60F048, // Poco común
+            2: 0x3BA1FF, // Raro
+            3: 0xa335ee, // Épico
+            4: 0xFFE200  // Legendario
+        };
+
+        const backgroundColors = {
+            0: 0xA3A3A3,
+            1: 0x5DCF48,
+            2: 0x2677B5,
+            3: 0x701DAB,
+            4: 0xEDA413
+        };
+
+        const frameColor = frameColors[utility.rarity] ?? 0x78839c;
+        const backgroundColor = backgroundColors[utility.rarity] ?? 0x78839c;
+        const art = UTILITY_ART[utility.type] ?? { fit: "contain" };
+
+        // Marco de la carta.
+        const frame = this.add.rectangle(
+            x, y, width, height, backgroundColor
+        ).setStrokeStyle(2, frameColor);
+
+        // Nombre: una sola línea; si es largo, se reduce la letra.
+        const nameText = this.add.text(x, y - 135, utility.name, {
+            fontSize: "20px",
+            color: "#ffffff",
+            fontStyle: "bold",
+            align: "center"
+        }).setOrigin(0.5);
+
+        this.fitText?.(nameText, width - 16);
+
+        const cardTypeText = this.add.text(x, y - 116, utility.type ?? "Utilidad", {
+            fontSize: "12px",
+            color: "#ffffff",
+            fontStyle: "bold",
+            align: "center"
+        }).setOrigin(0.5);
+
+        // ---------------- Ilustración ----------------
+        const artWidth = 190;
+        const artHeight = 102;
+
+        // Base oscura: si falta la imagen, el área no queda transparente.
+        const artBase = this.add.rectangle(x, y - 55, artWidth, artHeight, 0x171923);
+
+        // Fondo propio del tipo (Consumible).
+        const artBackground = art.background && this.textures.exists(art.background)
+            ? this.add.image(x, y - 55, art.background).setDisplaySize(artWidth, artHeight)
+            : null;
+
+        const imageKey = getUtilityImageKey(utility);
+        const hasImage = this.textures.exists(imageKey);
+
+        if (!hasImage) {
+            console.warn(`No se encontró la imagen de la utilidad: ${utility.name}`);
+        }
+
+        const utilityImage = this.add.image(x, y - 55, hasImage ? imageKey : "Desconocido");
+
+        if (hasImage && art.fit === "cover") {
+
+            // Cubre toda el área y recorta lo que sobre, centrado.
+            const scale = Math.max(
+                artWidth / utilityImage.width,
+                artHeight / utilityImage.height
+            );
+
+            utilityImage
+                .setScale(scale)
+                .setCrop(
+                    (utilityImage.width - artWidth / scale) / 2,
+                    (utilityImage.height - artHeight / scale) / 2,
+                    artWidth / scale,
+                    artHeight / scale
+                );
+
+        } else {
+
+            // Completa, dentro del área.
+            const scale = Math.min(
+                (artWidth - 10) / utilityImage.width,
+                (artHeight - 10) / utilityImage.height
+            );
+
+            utilityImage.setScale(scale);
+        }
+
+        // Borde por encima de la imagen.
+        const artBorder = this.add.rectangle(
+            x, y - 55, artWidth, artHeight, 0x000000, 0
+        ).setStrokeStyle(1, frameColor);
+
+        // ---------------- Panel de información ----------------
+        const propertiesBackground = this.add.rectangle(
+            x, y + 66, 190, 140, 0x171923
+        ).setStrokeStyle(1, frameColor);
+
+        const effect = utility.effect?.trim() ? utility.effect : "Sin efecto";
+
+        const effectText = this.add.text(x, y + 65, effect, {
+            fontSize: "11px",
+            color: "#ffffff",
+            align: "center",
+            wordWrap: { width: width - 25 }
+        }).setOrigin(0.5);
+
+        // Costo: a la derecha, en la misma fila que la Duración.
+        const cost = Number(utility.cost) || 0;
+
+        const costElements = [
+            this.add.image(x - 80, y + 15, "Combustible").setDisplaySize(26, 26),
+            this.add.text(x - 58, y + 15, `${cost}`, {
+                fontSize: "20px",
+                color: "#ffffff"
+            }).setOrigin(0.5)
+        ];
+
+        // Duración (solo los Terrenos): rondas restantes de ESTA copia.
+        const duration = Number(utility.duration);
+        const remaining = Number(utility.actualDuration ?? utility.duration);
+
+        const hasDuration =
+            utility.duration != null &&
+            Number.isFinite(duration) && duration > 0 &&
+            Number.isFinite(remaining);
+
+        const durationElements = [];
+
+        const statColor = (value, base) =>
+            base == null || value === base ? "#ffffff" : value > base ? "#7CFC90" : "#ff7777";
+
+        if (hasDuration) {
+            durationElements.push(
+                this.add.image(x + 58, y + 15, "Duración"
+                ).setDisplaySize(22, 22)
+            );
+
+            durationElements.push(
+                this.add.text(x + 78, y + 15, `${remaining}`, {
+                    fontSize: "20px",
+                    color: statColor(remaining, duration)
+                }).setOrigin(0.5)
+            );
+
+            // const bar = drawDurabilityBar(this, x - 90, y + 2, 180, 10, remaining, duration);
+
+            // if (bar) {
+            //     durationElements.push(bar);
+            // }
+        }
+
+        return this.add.container(0, 0, [
+            frame,
+            nameText,
+            cardTypeText,
+            artBase,
+            ...(artBackground ? [artBackground] : []),
+            utilityImage,
+            artBorder,
+            propertiesBackground,
+            effectText,
+            ...durationElements,
+            ...costElements
+        ]);
+    }
+
+    // Carta de la mano o del mazo: criatura o utilidad.
+    drawAnyCard(card, x, y) {
+        return card.isUtility
+            ? this.drawUtilityCard(card, x, y)
+            : this.drawCreatureCard(card, x, y);
+    }
+
     drawPlayerZonePanel(player, x, y, width, height, label, cards, cardType, visualKey, maxSlots, fixedSlots = false) {
 
         if (player[visualKey]) {
@@ -1350,7 +1574,7 @@ export class GameScene extends Phaser.Scene {
         panel.add(title);
 
         const cardScale = 0.28;
-        const cardSpacing = maxSlots === 3 ? 78 : 65;
+        const cardSpacing = fixedSlots ? LANE_SPACING : (maxSlots === 3 ? 78 : 65);
         const isPlayer2 = player === this.player2;
 
         // Posición X de una carta según su índice.
@@ -2419,16 +2643,18 @@ export class GameScene extends Phaser.Scene {
             // La fila del rival se ve en espejo: su espacio 0
             // queda frente al espacio 2 del jugador activo.
             const displaySlot = player === this.player2 ? 2 - i : i;
-            const x = startX + displaySlot * 150;
+            const x = laneX(displaySlot);
 
             // Fondo del espacio.
-            // const slotBackground = this.add.rectangle(
-            //     x, y,
-            //     72, 90,
-            //     0x343b4c
-            // ).setStrokeStyle(2, 0x78839c);
+            const slotBackground = this.add.rectangle(
+                x, y,
+                60.2, 84,
+                0x252a38
+            ).setStrokeStyle(1, 0x78839c, 0.5);
 
-            // battlefieldContainer.add(slotBackground);
+            //volver aquí
+
+            battlefieldContainer.add(slotBackground);
 
             const creature = player.battlefield[i];
 
@@ -2457,20 +2683,21 @@ export class GameScene extends Phaser.Scene {
 
                 battlefieldContainer.add(card);
 
-            } else {
+            } 
+            // else {
 
-                // const emptyText = this.add.text(
-                //     x, y,
-                //     `Espacio ${i + 1}`,
-                //     {
-                //         fontSize: "11px",
-                //         color: "#ffffff",
-                //         align: "center"
-                //     }
-                // ).setOrigin(0.5);
+            //     const emptyText = this.add.text(
+            //         x, y,
+            //         `Espacio ${i + 1}`,
+            //         {
+            //             fontSize: "11px",
+            //             color: "#ffffff",
+            //             align: "center"
+            //         }
+            //     ).setOrigin(0.5);
 
-                // battlefieldContainer.add(emptyText);
-            }
+            //     battlefieldContainer.add(emptyText);
+            // }
         }
     }
 
@@ -2622,7 +2849,7 @@ export class GameScene extends Phaser.Scene {
                 centerOffset * (maxRotation / Math.max(1, (totalCards - 1) / 2))
             );
 
-            const card = this.drawCreatureCard(creature, 0, 0);
+            const card = this.drawAnyCard(creature, 0, 0);
 
             card
                 .setScale(cardScale)
@@ -2922,7 +3149,7 @@ export class GameScene extends Phaser.Scene {
         this.drawHand();
         this.drawTurnIndicator();
 
-        this.add.text(450, 450, "CAMPO DE BATALLA", {
+        this.add.text(385, 360, "CAMPO DE BATALLA", {
             fontSize: "12px",
             color: "#cbd5e1",
             fontStyle: "bold"
@@ -3152,14 +3379,14 @@ export class GameScene extends Phaser.Scene {
             ...[0, 1, 2].map(i => ({
                 zone: "productionZone",
                 slotIndex: i,
-                x: 800 + (i - 1) * 78, y: 635,
-                width: 74, height: 105
+                x: laneX(i), y: 647,
+                width: LANE_SPACING - 16, height: 105
             })),
             ...[0, 1, 2].map(i => ({
                 zone: "battlefield",
                 slotIndex: i,
-                x: 650 + i * 150, y: 510,
-                width: 130, height: 95
+                x: laneX(i), y: 509,
+                width: LANE_SPACING - 16, height: 105
             }))
         ];
 
@@ -3201,7 +3428,7 @@ export class GameScene extends Phaser.Scene {
         // colocado ninguna, una criatura común directamente de la mano.
         const canPlace = card.source === "taming"
             ? card.creature?.isTamed
-            : !this.player1.hasPlacedCreature && card.creature?.rarity === 0;
+            : !this.player1.hasPlacedCreature && card.creature?.rarity === 0 && !card.creature.isUtility;
 
         if (!canPlace) {
             return false;
@@ -3585,13 +3812,13 @@ export class GameScene extends Phaser.Scene {
         const available =
             this.isMyTurn() &&
             !player.hasPlacedCreature &&
-            player.hand.some(creature => creature.rarity === 0);
+            player.hand.some(creature => creature.rarity === 0 && !creature.isUtility);
 
         if (!available) {
             return;
         }
 
-        const x = 1420;
+        const x = 1180;
         const y = 770;
 
         const background = this.add.rectangle(
@@ -3611,7 +3838,7 @@ export class GameScene extends Phaser.Scene {
 
         const hint = this.add.text(
             x, y + 10,
-            "No reqquiere ser domesticada",
+            "No requiere ser domesticada",
             {
                 fontSize: "11px",
                 color: "#7CFC90",
@@ -3782,8 +4009,12 @@ export class GameScene extends Phaser.Scene {
 
     drawTurnIndicator() {
 
+        this.add.rectangle(
+            150, 450, 230, 30, 0x252a38 , 0.5
+        ).setStrokeStyle(1, 0x78839c, 0.5);
+
         this.turnIndicator = this.add.text(
-            450, 468,
+            150, 450,
             "",
             {
                 fontSize: "11px",
@@ -4197,7 +4428,7 @@ export class GameScene extends Phaser.Scene {
             const displaySlot = owner === this.player2 ? 2 - slot : slot;
 
             const target = {
-                x: 650 + displaySlot * 150,
+                x: laneX(displaySlot),
                 y: owner === this.player1 ? 510 : 390
             };
 
@@ -5444,10 +5675,10 @@ export class GameScene extends Phaser.Scene {
         const displaySlot = isPlayer2 ? 2 - slot : slot;
 
         if (zone === "battlefield") {
-            return { x: 650 + displaySlot * 150, y: isPlayer2 ? 390 : 510 };
+            return { x: laneX(displaySlot), y: isPlayer2 ? 390 : 510 };
         }
 
-        return { x: 800 + (displaySlot - 1) * 78, y: (isPlayer2 ? 265 : 635) + 13 };
+        return { x: laneX(displaySlot), y: (isPlayer2 ? 265 : 635) + 13 };
     }
 
     // Redibuja el Campo de Batalla y la Zona de Producción de un jugador.
@@ -6142,7 +6373,7 @@ export class GameScene extends Phaser.Scene {
         this.cardPreview?.add(
             this.add.text(
                 800, 36,
-                `Siguiente carta de tu Mazo (${result.carrier.name})`,
+                "Siguiente carta de tu Mazo",
                 {
                     fontSize: "20px",
                     color: "#facc15",
@@ -6407,7 +6638,7 @@ export class GameScene extends Phaser.Scene {
         preview.add(overlay);
 
         const card = cardType === "creature"
-            ? this.drawCreatureCard(cardData, 0, 0)
+            ? this.drawAnyCard(cardData, 0, 0)
             : this.drawItemCard(cardData, 0, 0);
 
         card.setPosition(800, 440).setScale(2.5);
@@ -6747,7 +6978,7 @@ export class GameScene extends Phaser.Scene {
 
                 cardRects.push({ creature, x, y });
 
-                const card = this.drawCreatureCard(creature, x, y);
+                const card = this.drawAnyCard(creature, x, y);
 
                 // Mostrar el multiplicador si hay cartas repetidas.
                 if (count > 1) {

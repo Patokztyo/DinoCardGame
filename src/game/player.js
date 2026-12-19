@@ -45,6 +45,9 @@ export function createPlayer(id) {
         productionZone: [null, null, null],
         graveyard: [],
 
+        terrain: null,
+        event: null,
+
         toolbelt: [],
         tamingSlot: null,
         tamingTargets: [null, null],

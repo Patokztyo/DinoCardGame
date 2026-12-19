@@ -1,6 +1,7 @@
 import { addResource, spendResources } from "./resources";
 import { applyStatus, canAct } from "./statusEffects";
 import { random } from "./random.js";
+import { readForm, applyForm } from "./creatures/baseCreature.js";
 
 // EVENTO: aplica un estado alterado.
 // params: {
@@ -1091,7 +1092,7 @@ function healthFromDamageTemplate() {
                 trigger: "onHit",
                 playerId: owner.id,
                 creature,
-                vvictim,
+                victim,
                 changes
             };
         }
@@ -1261,29 +1262,42 @@ function randomEnemyStatusBeforeAttackTemplate() {
     };
 }
 
-// Cambia la FORMA de una criatura (nombre, Dieta, Hábitat, Producción, Habilidad...).
-// Se conserva todo lo demás: espacio, Ataque/Salud actuales, base, bonos y estados.
+// Cambia la FORMA de una criatura conservando espacio, Ataque/Salud, base, bonos y estados.
+// La primera vez guarda su forma original para devolverla al Cementerio.
 export function transformCreature(creature, form) {
 
-    creature.name = form.name;
-    creature.rarity = form.rarity;
-    creature.type = form.type;
-    creature.habitat = form.habitat;
-    creature.diet = form.diet;
-    creature.torpor = form.torpor;
-    creature.production = [...form.production];
-    creature.abilityText = form.abilityText;
-    creature.abilityID = form.abilityID;
+    creature.originalForm ??= readForm(creature);
 
-    if (form.family !== undefined) {
-        creature.family = form.family;
-    }
+    applyForm(creature, form);
 
     creature.productionTicks = 0;   // el contador era de la habilidad anterior
     creature.transformed = true;    // lo leen las habilidades "mientras está Transformado"
 }
 
-// EVENTO: se transforma en otra criatura.
+// Transforma a "target" (propia o ajena) y devuelve los eventos para la interfaz.
+// Úsala desde cualquier habilidad futura.
+export function transformWithEvents(gameState, target, form, trigger) {
+
+    const targetOwner = findOwner(gameState, target);
+
+    if (!targetOwner) {
+        return [];
+    }
+
+    transformCreature(target, form);
+
+    // Las auras se recalculan con la habilidad nueva. Se etiquetan "transform"
+    // para que la interfaz las muestre justo después del cambio.
+    const auraEvents = refreshAuras(targetOwner, target)
+        .map(event => ({ ...event, trigger: "transform", cause: target }));
+
+    return [
+        { type: "transform", trigger, playerId: targetOwner.id, creature: target, form },
+        ...auraEvents
+    ];
+}
+
+// EVENTO: la portadora se transforma en otra criatura.
 // params: { into: "Nombre exacto en el CSV", condition? }
 function transformTemplate(trigger) {
     return {
@@ -1291,7 +1305,7 @@ function transformTemplate(trigger) {
 
         run(ctx, params) {
 
-            const { gameState, owner, creature } = ctx;
+            const { gameState, creature } = ctx;
 
             if (Number(creature.health) <= 0 || !conditionMet(params.condition, ctx)) {
                 return null;
@@ -1304,21 +1318,7 @@ function transformTemplate(trigger) {
                 return null;
             }
 
-            if(!canAct(creature)) {
-                return null;
-            }
-
-            transformCreature(creature, form);
-
-            // Las auras se recalculan con la habilidad nueva. Se etiquetan "transform"
-            // para que la interfaz las muestre justo después del cambio.
-            const auraEvents = refreshAuras(owner, creature)
-                .map(event => ({ ...event, trigger: "transform", cause: creature }));
-
-            return [
-                { type: "transform", trigger, playerId: owner.id, creature, form },
-                ...auraEvents
-            ];
+            return transformWithEvents(gameState, creature, form, trigger);
         }
     };
 }

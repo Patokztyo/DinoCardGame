@@ -1,21 +1,46 @@
 import { random } from "./random.js";
 
+//40 criaturas
+// const rarityDistribution = {
+//     0: 18, // Común
+//     1: 10, // Poco Común
+//     2: 6,  // Raro
+//     3: 4,  // Épico
+//     4: 2   // Legendario
+// };
+
+// const raritySpeciesLimit = {
+//     0: 6, // Común
+//     1: 5, // Poco Común
+//     2: 3, // Raro
+//     3: 2, // Épico
+//     4: 2  // Legendario
+// };
+
+//48 criaturas
 const rarityDistribution = {
     0: 18, // Común
-    1: 10, // Poco Común
-    2: 6,  // Raro
-    3: 4,  // Épico
-    4: 2   // Legendario
+    1: 12, // Poco Común
+    2: 9,  // Raro
+    3: 6,  // Épico
+    4: 3   // Legendario
 };
 
 const raritySpeciesLimit = {
     0: 6, // Común
-    1: 5, // Poco Común
+    1: 4, // Poco Común
     2: 3, // Raro
-    3: 2, // Épico
-    4: 2  // Legendario
+    3: 3, // Épico
+    4: 3  // Legendario
 };
 
+const utilityDistribution = {
+    "Terreno": 3,
+    "Evento": 3,
+    "Consumible": 6,
+};
+
+//60 criaturas
 // const rarityDistribution = {
 //     0: 20, // Común
 //     1: 16, // Poco Común
@@ -55,7 +80,7 @@ const BANNED_CREATURES = new Set([
 
 const MAX_ATTEMPTS = 5000;
 
-export function generateDeck(allCreatures) {
+export function generateDeck(allCreatures, allUtilities = []) {
     // Quitar las criaturas prohibidas antes de hacer cualquier otra cosa.
     const creatures = allCreatures.filter(
         creature => !BANNED_CREATURES.has(creature.name)
@@ -135,7 +160,10 @@ export function generateDeck(allCreatures) {
         // Comprobar que el mazo tenga los ocho recursos.
         if (hasAllResources(deck)) {
 
-            // Barajar las 40 cartas.
+            // Añadir las cartas de utilidad (no afectan a la comprobación de recursos).
+            deck.push(...pickUtilities(allUtilities));
+
+            // Barajar todo el mazo.
             shuffle(deck);
 
             return deck;
@@ -164,6 +192,40 @@ function hasAllResources(deck) {
     }
 
     return true;
+}
+
+// Elegir las cartas de utilidad del mazo según utilityDistribution.
+// Primero cartas distintas; si piden más de las que existen de ese tipo,
+// se repiten parejo (6 Consumibles con 3 disponibles = 2 de cada una).
+function pickUtilities(allUtilities) {
+
+    if (allUtilities.length === 0) {
+        return [];
+    }
+
+    const cards = [];
+
+    for (const [type, amount] of Object.entries(utilityDistribution)) {
+
+        const available = allUtilities.filter(utility => utility.type === type);
+
+        if (available.length === 0) {
+            console.warn(`No hay utilidades de tipo ${type}: el mazo llevará ${amount} cartas menos.`);
+            continue;
+        }
+
+        shuffle(available);
+
+        for (let i = 0; i < amount; i++) {
+
+            const utility = available[i % available.length];
+
+            // Cada copia lleva su propia duración restante.
+            cards.push({ ...utility });
+        }
+    }
+
+    return cards;
 }
 
 // Calcular cuántas especies pueden seleccionarse
